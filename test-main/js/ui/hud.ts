@@ -33,7 +33,8 @@ export class Hud {
   private shownEq = '';
 
   constructor(parent: HTMLElement, private actions: HudActions) {
-    this.timerPill = h('div', { class: 'hud__center pill timer', role: 'timer', 'data-testid': 'hud-timer' }, h('span', { class: 'timer' }, icon('clock'), this.timerName), this.timerTime);
+    // One mission clock and the next diver's name (no clock at all when playing without a timer).
+    this.timerPill = h('div', { class: 'hud__center pill timer', role: 'timer', 'data-testid': 'hud-timer' }, h('span', { class: 'timer' }, this.timerName), h('span', { class: 'timer hud__clock' }, icon('clock'), this.timerTime));
     const pauseBtn = h('button', { class: 'btn btn--round', type: 'button', 'aria-label': T('btnPause'), 'data-testid': 'hud-pause' }, icon('pause'));
     onAction(this.scope, pauseBtn, () => this.actions.pause());
     const miniBtn = h('button', { class: 'minimap', type: 'button', 'aria-label': T('hudOpenChart'), 'data-testid': 'minimap' });
@@ -47,7 +48,6 @@ export class Hud {
       this.timerPill,
       h('div', { class: 'hud__right' }, h('div', { class: 'pill hud__rope' }, h('span', { class: 'pill__muted', text: T('hudRopeLeft') }), this.rope), pauseBtn),
       this.target,
-      h('div', { class: 'tide-gauge', 'aria-hidden': 'true' }, this.gauge),
       miniBtn, this.eq,
       h('div', { class: 'hud__actions' }, this.speed, this.fire));
     parent.appendChild(this.el);
@@ -91,8 +91,10 @@ export class Hud {
     setText(this.safe, T('hudSafe', { n: st.collectedIds.length }));
     setText(this.rope, String(st.remaining));
     setText(this.timerName, timer.name);
-    setText(this.timerTime, timer.seconds === null ? (timer.note ?? '') : formatClock(timer.seconds));
+    setText(this.timerTime, timer.seconds === null ? '' : formatClock(timer.seconds));
+    (this.timerTime.parentElement as HTMLElement).hidden = timer.seconds === null;
     this.timerPill.classList.toggle('timer--urgent', timer.urgent);
+    this.timerPill.classList.toggle('is-waiting', !st.started && timer.seconds !== null);
     const edge = Math.min(st.edgeIndex, route.edges.length - 1);
     setText(this.target, st.phase === 'success' ? T('returnBase') : targetLabel(route, edge));
     this.gauge.style.transform = `scaleY(${Math.min(1, Math.max(0, timer.flood)).toFixed(3)})`;

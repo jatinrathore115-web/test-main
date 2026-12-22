@@ -16,7 +16,7 @@ class DynTube {
   private geo: THREE.BufferGeometry;
   private pts: THREE.Vector3[] = [];
 
-  constructor(material: THREE.Material, private radius = ROPE_R, private seg = SEG) {
+  constructor(material: THREE.Material, public radius = ROPE_R, private seg = SEG) {
     this.geo = new THREE.BufferGeometry();
     const verts = (seg + 1) * RAD;
     this.pos = new Float32Array(verts * 3);
@@ -129,7 +129,7 @@ export class Ropes {
   }
 
   /** Gold trace of the completed loop (success), drawn progressively by `f` 0..1 per span. */
-  goldSpan(i: number, span: Span, f: number): void {
+  goldSpan(i: number, span: Span, f: number, thick = 1): void {
     let t = this.gold[i];
     if (!t) {
       t = new DynTube(this.goldMat, ROPE_R * 1.6);
@@ -137,6 +137,7 @@ export class Ropes {
       this.group.add(t.mesh);
     }
     t.mesh.visible = f > 0;
+    t.radius = ROPE_R * 1.6 * thick;
     if (f > 0) t.set((u, out) => cablePoint(span.a, span.b, span.sag, u * f, out).setY(out.y + 0.02));
   }
 

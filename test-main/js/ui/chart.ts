@@ -72,6 +72,7 @@ export class Chart {
   private live: { edge: number; f: number; kind: 'live' | 'slack' } | null = null;
   private focus: number | null = null;
   private fs = 20;
+  private revealGroup: SVGGElement | null = null;
   onEdgeTap: ((edgeIndex: number) => void) | null = null;
   onLayout: ((m: ChartMapping) => void) | null = null;
 
@@ -180,6 +181,17 @@ export class Chart {
     }
     if (this.live) this.drawLive();
     if (this.failShot) this.drawFail(this.failShot);
+    // a reveal in progress survives a re-layout (the desk's first resize lands just after it starts)
+    if (this.revealGroup) {
+      this.g.marks.appendChild(this.revealGroup);
+      this.revealGroup.querySelectorAll('line').forEach((ln, i) => {
+        const e = r.edges[i];
+        if (!e) return;
+        const [ax, ay] = P(e.a), [bx, by] = P(e.b);
+        ln.setAttribute('x1', String(ax)); ln.setAttribute('y1', String(ay));
+        ln.setAttribute('x2', String(bx)); ln.setAttribute('y2', String(by));
+      });
+    }
 
     // Markers.
     const markerBoxes: Box[] = [];
@@ -213,6 +225,7 @@ export class Chart {
         markerBoxes.push({ x: x - rad, y: y - rad, w: rad * 2, h: rad * 2 });
       }
     }
+    if (!compact) this.placeNames(pts, rad, markerBoxes);
     if (this.focus !== null && !compact) {
       const [x, y] = pts[this.focus];
       this.g.markers.appendChild(s('circle', { class: 'c-focus', cx: x, cy: y, r: rad * 1.9 }));
@@ -220,6 +233,78 @@ export class Chart {
     if (!compact) this.placeLabels(markerBoxes);
     this.renderHits();
     this.positionRiders();
+  }
+
+  /**
+   * Each diver's name beside their corner, pushed outward from the middle of the shape so it never sits on the rope.
+   * The boxes are reserved so the length labels placed next keep clear of them.
+   */
+  private placeNames(pts: [number, number][], rad: number, boxes: Box[]): void {
+    const r = this.route as Route;
+    const cx = pts.reduce((a, p) => a + p[0], 0) / pts.length, cy = pts.reduce((a, p) => a + p[1], 0) / pts.length;
+    const fs = Math.round(this.fs * 0.78);
+    for (const post of r.posts) {
+      if (post.kind !== 'diver' || !post.name) continue;
+      const [x, y] = pts[post.index];
+      let dx = x - cx, dy = y - cy;
+      const d = Math.hypot(dx, dy) || 1;
+      dx /= d; dy /= d;
+      const w = fs * 0.6 * post.name.length + 4, hgt = fs * 1.2;
+      let tx: number, ty: number, anchor: 'start' | 'end' | 'middle';
+      if (Math.abs(dx) >= 0.45) {
+        anchor = dx > 0 ? 'start' : 'end';
+        tx = x + Math.sign(dx) * (rad + 7);
+        ty = y + dy * rad * 0.6;
+      } else {
+        anchor = 'middle';
+        tx = x;
+        ty = y + Math.sign(dy || 1) * (rad + fs * 0.75);
+      }
+      const bx = anchor === 'start' ? tx : anchor === 'end' ? tx - w : tx - w / 2;
+      boxes.push({ x: bx, y: ty - hgt / 2, w, h: hgt });
+      const cls = ['c-name', this.progress.safe.includes(post.name) ? 'is-safe' : '', this.progress.flooded.includes(post.name) ? 'is-flooded' : ''].join(' ');
+      this.g.markers.appendChild(s('text', { class: cls, x: tx, y: ty, 'text-anchor': anchor, 'dominant-baseline': 'central', style: `font-size:${fs}px`, text: post.name }));
+    }
+  }
+
+  /**
+   * Planning entry: over the islands, a line joins the corners one after another, the shape fills in, the rope
+   * settles on the line and the lengths appear. Returns the timeline (progress(1) jumps to the finished chart).
+   */
+  reveal(): gsap.core.Timeline {
+    const r = this.route as Route;
+    const G = this.g;
+    const R = isReduced();
+    const tl = gsap.timeline({ onComplete: () => this.clearReveal() });
+    if (!r || R) { this.clearReveal(); return tl; }
+    gsap.set([G.fill, G.route, G.labels, G.guides, G.markers], { opacity: 0 });
+    const group = s('g', { class: 'g-trace' });
+    this.g.marks.appendChild(group);
+    this.revealGroup = group;
+    const per = Math.min(0.17, 0.95 / r.edges.length);
+    tl.to(G.markers, { opacity: 1, duration: 0.3, ease: 'power2.out' }, 0);
+    r.edges.forEach((e, i) => {
+      const [ax, ay] = this.project(e.a), [bx, by] = this.project(e.b);
+      const line = s('line', { class: 'c-trace', x1: ax, y1: ay, x2: bx, y2: by });
+      line.style.opacity = '0';
+      group.appendChild(line);
+      tl.add(() => { line.style.opacity = '1'; drawPath(line, { duration: per * 1.05, ease: 'none' }); }, 0.15 + i * per);
+    });
+    const end = 0.15 + r.edges.length * per + 0.05;
+    tl.to(G.fill, { opacity: 1, duration: 0.4, ease: 'power2.out' }, end - 0.15);
+    tl.to(G.route, { opacity: 1, duration: 0.35, ease: 'power2.out' }, end);
+    tl.to(group, { opacity: 0, duration: 0.4, ease: 'power2.in' }, end + 0.05);
+    tl.to(G.guides, { opacity: 1, duration: 0.3 }, end + 0.3);
+    tl.to(G.labels, { opacity: 1, duration: 0.35, ease: 'power2.out' }, end + 0.35);
+    tl.add(() => undefined, end + 0.7);
+    this.tweens.push(tl);
+    return tl;
+  }
+
+  private clearReveal(): void {
+    gsap.set([this.g.fill, this.g.route, this.g.labels, this.g.guides, this.g.markers], { clearProps: 'opacity' });
+    this.revealGroup?.remove();
+    this.revealGroup = null;
   }
 
   /** Visible rope thickness in px: 3 on the small recap charts, else 36 % of the label size, kept within 4.5–9. */
@@ -441,6 +526,8 @@ export class Chart {
   private stopTweens(): void {
     for (const t of this.tweens) t.kill();
     this.tweens = [];
+    // a reveal cut short never leaves the chart half drawn
+    gsap.set([this.g.fill, this.g.route, this.g.labels, this.g.guides, this.g.markers], { clearProps: 'opacity' });
   }
 
   destroy(): void {

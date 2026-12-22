@@ -9,7 +9,8 @@ import { flightSeconds, spanSag, type ShotPlan } from '../game/rope';
 import { METRES_PER_UNIT, type Route } from '../game/route';
 import { easeIn, easeInOut, easeOut, Seq } from '../game/sequence';
 import { Timeline } from '../game/beats';
-import { BRIEF_CUES, FINALE_CUES, INTRO_CUES, joinKey, transitionCues } from '../game/script';
+import { RayIndex } from './rayindex';
+import { FINALE_CUES, INTRO_CUES, joinKey, transitionCues } from '../game/script';
 import type { Teaching } from '../game/teaching';
 import { CameraRig, lookQuat } from '../camera/rig';
 import type { Chart, RiderMark } from '../ui/chart';
@@ -21,12 +22,22 @@ import { CABLE_H, DECK_H, HANG_H, STOP_BEFORE_RING, WIND, cablePoint, cableTange
 import { SpriteKit, SpritePerson as Person, type ActionName } from './sprites';
 import { Plane } from './plane';
 import { createRenderer, type Tier } from './renderer';
-import { Ropes } from './ropes';
+import { Ropes, type Span } from './ropes';
 import { Sea } from './sea';
 import type { Stage, StageEnv, TideView } from './stage';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const yawOf = (d: THREE.Vector3) => Math.atan2(d.x, d.z);
+
+/** Home-scene framing, relative to the lighthouse and the islands (metres, degrees). */
+/** On a tall screen the home view widens upward so it still sees as far across as a square one (capped at 80). */
+function titleFov(aspect: number): number {
+  if (aspect >= 1) return TITLE_FRAME.fov;
+  const half = Math.atan(Math.tan(THREE.MathUtils.degToRad(TITLE_FRAME.fov / 2)) / aspect);
+  return Math.min(80, THREE.MathUtils.radToDeg(2 * half));
+}
+
+const TITLE_FRAME = { radii: [22, 30, 40] as number[], h: 4, lhX: 0.48, pitch: 3, ly: 2, fov: 46, diverScale: 2.4, opScale: 1.7, ropeThick: 3.2 };
 
 interface Walk { from: THREE.Vector3; to: THREE.Vector3; yaw: number; t: number; dur: number; after: ActionName }
 interface Swing { a: number; v: number; lastS: number; lastV: number }
@@ -58,7 +69,7 @@ export class WorldStage implements Stage {
   private floodOverride: number[] | null = null;
   private planeFly: ((dt: number) => void) | null = null;
   private targetMark: THREE.Group;
-  private labels: { el: HTMLElement; at: THREE.Vector3; left: number; age?: number; pop?: boolean }[] = [];
+  private labels: { el: HTMLElement; at: THREE.Vector3; left: number; age?: number; pop?: boolean; center?: boolean }[] = [];
   private dipEl: HTMLElement;
   private lost = false;
   private stageEnv: StageEnv;
@@ -368,7 +379,7 @@ export class WorldStage implements Stage {
         const rot = isReduced() ? 0 : Math.sin(L.age * 9) * 6 * Math.exp(-L.age * 2.5);
         extra = ` translateY(${(-L.age * 14).toFixed(1)}px) scale(${sc.toFixed(3)}) rotate(${rot.toFixed(1)}deg)`;
       }
-      L.el.style.transform = `translate(${((p.x + 1) / 2) * w}px, ${((1 - p.y) / 2) * h}px) translate(-50%, -140%)${extra}`;
+      L.el.style.transform = `translate(${((p.x + 1) / 2) * w}px, ${((1 - p.y) / 2) * h}px) translate(-50%, ${L.center ? '-50%' : '-140%'})${extra}`;
       if (L.left <= 0) { L.el.remove(); this.labels.splice(i, 1); }
     }
   }
@@ -411,43 +422,151 @@ export class WorldStage implements Stage {
   }
 
   // ------------------------------------------------------------------ title (S02)
+  /**
+   * The home scene at sunset: the lighthouse and the rescuer large on the right, three islands with a diver each
+   * out on the water, and a glowing rope loop that draws itself once from the lighthouse round the three and back.
+   * The beam sweeps every few seconds, the rescuer breathes and looks out at the islands, a diver waves now and
+   * then, and the camera drifts so slightly it reads as breathing. Reduced motion: the same picture, still.
+   */
   titleView(): void {
     this.mode = 'title';
     this.clearLabels();
-    this.dayOverride = null;
+    this.dayOverride = 1.18;
     this.floodOverride = null;
     for (const p of this.people.values()) p.setVisible(false);
     this.targetMark.visible = false;
     this.ropes.clear();
-    if (!this.route) return;
+    this.ropes.hideGold();
+    this.planeFly = null;
+    this.plane.group.visible = false;
+    this.title = null;
+    if (!this.route || !this.islands) return;
+    const isl = this.islands;
+    const reduced = isReduced();
     this.env.setCloudLayer(false);
-    this.plane.group.visible = true;
-    this.plane.setDoor(0);
-    let t = 0;
-    this.planeFly = (dt) => {
-      t = (t + dt) % 26;
-      // The aircraft crosses the upper third of the frame, then loops round out of sight.
-      const x = -420 + t * 34;
-      this.plane.group.position.set(x, 150, -520);
-      this.plane.group.rotation.set(0, Math.PI / 2, 0.04 * Math.sin(t * 0.4));
-    };
-    this.titleT = 0;
+    this.env.setClearAir(false);
+    isl.setBeamRate(reduced ? 0 : Math.PI / 7); // two opposite shafts: one passes every ~7 s
+    isl.setBeacons(0);
+    isl.setGateShut(0);
+    const r = this.r;
+    const lantern = isl.lanternWorld(V());
+    const footY = lantern.y - 16.4;
+    const foot = lantern.clone().setY(footY);
+    const base = ringWorld(r, 0);
+    const pickRings = r.pickups.map((p) => ringWorld(r, p.index));
+    const centre = pickRings.reduce((a, b) => a.add(b), V()).multiplyScalar(1 / pickRings.length);
+    const k = TITLE_FRAME;
+    const cam = this.rig.persp;
+    const fov = titleFov(cam.aspect);
+    const hfov = Math.atan(Math.tan(THREE.MathUtils.degToRad(fov / 2)) * cam.aspect);
+    const theta = Math.atan(k.lhX * Math.tan(hfov)); // turn left so the lighthouse sits right of centre
+    const mid = foot.clone().add(V(0, 8, 0));
+    // Search a ring of vantages round the lighthouse for the clearest picture: lighthouse and rescuer unblocked on
+    // the right, three diver islands in view across the open left and middle, the camera in open air.
+    let best: { score: number; pos: THREE.Vector3; look: THREE.Vector3; spot: THREE.Vector3; picks: number[] } | null = null;
+    const spots = isl.terraceSpots();
+    for (let i = 0; i < 36; i++) {
+      const ang = (i / 36) * Math.PI * 2;
+      for (const R of k.radii) for (const hh of [k.h, k.h + 6]) {
+        const pos = foot.clone().add(V(Math.cos(ang) * R, hh, Math.sin(ang) * R));
+        if (!this.clearView(pos.clone().add(V(0, 60, 0)), pos)) continue;
+        const toL = V().subVectors(mid, pos).setY(0).normalize();
+        const right = V(-toL.z, 0, toL.x);
+        const f = toL.clone().multiplyScalar(Math.cos(theta)).addScaledVector(right, -Math.sin(theta));
+        const look = pos.clone().addScaledVector(f, 100).add(V(0, -100 * Math.tan(THREE.MathUtils.degToRad(k.pitch)) + (footY + k.ly - pos.y) * 0.3, 0));
+        this.rig.cut(pos, look, fov);
+        cam.updateMatrixWorld(true);
+        let score = 0;
+        if (this.clearView(pos, lantern)) score += 4;
+        if (this.clearView(pos, mid)) score += 3;
+        // the nearest terrace spot to this vantage, in view
+        const spot = spots.slice().sort((p, q) => p.distanceTo(pos) - q.distanceTo(pos))[0] ?? foot.clone();
+        const ss = spot.clone().add(V(0, 1, 0)).project(cam);
+        if (this.clearBody(pos, spot) && Math.abs(ss.x) < 0.95 && Math.abs(ss.y) < 0.9) score += 4 + (ss.x > 0.2 ? 2 : 0);
+        const ls = mid.clone().project(cam);
+        if (ls.z < 1 && ls.x > 0.15 && ls.x < 0.85) score += 2;
+        const vis = pickRings.map((p, j) => {
+          const s = p.clone().project(cam);
+          const ok = s.z < 1 && s.x > -0.92 && s.x < 0.3 && s.y > -0.75 && s.y < 0.55 && this.clearView(pos, p.clone().add(V(0, -1, 0)));
+          return { j, ok, d: Math.abs(s.x + 0.3) };
+        }).filter((v) => v.ok).sort((p, q) => p.d - q.d).slice(0, 3);
+        score += vis.length * 3;
+        if (!best || score > best.score) best = { score, pos, look, spot, picks: vis.map((v) => v.j) };
+      }
+    }
+    const pick = best as NonNullable<typeof best>;
+    const pos = pick.pos, look = pick.look;
+    this.rig.cut(pos, look, fov);
+    const toL = V().subVectors(mid, pos).setY(0).normalize();
+    const right = V(-toL.z, 0, toL.x);
+    let chosen = pick.picks.slice();
+    for (let j = 0; chosen.length < 3 && j < r.pickups.length; j++) if (!chosen.includes(j)) chosen.push(j);
+    chosen = chosen.sort((p, q) => r.pickups[p].index - r.pickups[q].index);
+    const scored = chosen.map((i) => ({ p: r.pickups[i], i }));
+    const divers = scored.map((x) => x.p.name as string);
+    // the rope loop: lighthouse -> three islands -> lighthouse
+    const pts = [base, ...scored.map((x) => pickRings[x.i]), base];
+    const spans = pts.slice(0, -1).map((a, i) => ({ a, b: pts[i + 1], sag: spanSag(a.distanceTo(pts[i + 1])) }));
+    const spot = pick.spot;
+    // the rescuer on the terrace by the lighthouse, looking out at the islands
+    this.stand(OPERATOR_ID, spot, yawOf(V().subVectors(centre, spot).setY(0)), 'idle');
+    this.person(OPERATOR_ID).setLauncher(true);
+    this.person(OPERATOR_ID).root.scale.setScalar(TITLE_FRAME.opScale);
+    divers.forEach((id) => {
+      const p = r.pickups.find((x) => x.name === id) as Route['pickups'][number];
+      const at = landingSpots(r, p.index)[2];
+      this.stand(id, at, yawOf(V().subVectors(spot, at).setY(0)), 'idle');
+      // far out on the water: drawn a little larger so each one still reads as a person waiting
+      this.person(id).root.scale.setScalar(TITLE_FRAME.diverScale);
+    });
+    this.title = { t: 0, pos, look, right, spans, divers, drawn: reduced ? 1 : 0, wave: 1.2, waver: 0, spot, centre };
+    if (reduced) spans.forEach((s, i) => this.ropes.goldSpan(i, s, 1, TITLE_FRAME.ropeThick));
   }
 
-  private titleT = 0;
+  private title: {
+    t: number; pos: THREE.Vector3; look: THREE.Vector3; right: THREE.Vector3; spans: Span[]; divers: string[];
+    drawn: number; wave: number; waver: number; spot: THREE.Vector3; centre: THREE.Vector3;
+  } | null = null;
 
   private titleCamera(dt: number): void {
-    this.titleT += dt;
-    // One slow, seamless lateral drift (a 48 s pendulum).
-    const s = Math.sin((this.titleT / 48) * Math.PI * 2);
-    const pos = V(-260 + 90 * s, 46, 520);
-    const look = V(-40 + 60 * s, 18, -60);
-    this.rig.cut(pos, look, 48);
+    const T0 = this.title;
+    if (!T0) return;
+    T0.t += dt;
+    if (isReduced()) return;
+    // a breath of camera movement: a few metres over half a minute, never a pan
+    const sway = Math.sin((T0.t / 30) * Math.PI * 2), bob = Math.sin((T0.t / 11) * Math.PI * 2);
+    const pos = T0.pos.clone().addScaledVector(T0.right, 2.2 * sway).add(V(0, 0.5 * bob, 0));
+    this.rig.cut(pos, T0.look.clone().addScaledVector(T0.right, 1.2 * sway), titleFov(this.rig.persp.aspect));
+    // the rope draws itself once, span after span, then stays lit
+    if (T0.drawn < 1) {
+      T0.drawn = Math.min(1, T0.drawn + dt / 3.2);
+      const k = Math.max(0, T0.drawn * 1.12 - 0.12) * T0.spans.length;
+      T0.spans.forEach((s, i) => this.ropes.goldSpan(i, s, THREE.MathUtils.clamp(k - i, 0, 1), TITLE_FRAME.ropeThick));
+    }
+    // now and then one diver waves (in turn), then settles back to waiting
+    T0.wave -= dt;
+    if (T0.wave <= 0 && T0.divers.length) {
+      const id = T0.divers[T0.waver % T0.divers.length];
+      T0.waver++;
+      this.person(id).setAction('waveBig', 0.15);
+      window.setTimeout(() => { if (this.title === T0 && this.mode === 'title') this.person(id).setAction('idle', 0.3); }, 1800);
+      T0.wave = 3.4;
+    }
+    // the rescuer's gaze drifts from island to island
+    const op = this.person(OPERATOR_ID);
+    const look = T0.centre.clone().addScaledVector(T0.right, 40 * Math.sin(T0.t / 5));
+    op.standAt(T0.spot, yawOf(V().subVectors(look, T0.spot).setY(0)));
   }
 
   // ------------------------------------------------------------------ intro S03-S05
   introSeq(): Seq {
+    // From the home screen the camera flies on into the story with no cut: remember where it was.
+    const fromTitle = this.mode === 'title' && !!this.title;
+    const fromPos = this.rig.pose.pos.clone();
+    const fromLook = fromPos.clone().add(V(0, 0, -120).applyQuaternion(this.rig.pose.quat));
+    const fromDay = this.dayOverride ?? 0;
     this.mode = 'mission';
+    this.title = null;
     const q = new Seq('intro');
     const r = this.r;
     const D = V(1, 0, -0.55).normalize();
@@ -459,20 +578,31 @@ export class WorldStage implements Stage {
     const avi = this.missionDivers()[0];
     const divers = this.missionDivers();
     const reduced = isReduced();
-    for (const p of this.people.values()) p.setVisible(false);
-    this.ropes.clear();
     this.targetMark.visible = false;
-    // Shots on the story clock and their shortest screen time; each also stretches to fit the lines spoken in it.
-    // (The spec's S03-S05 run 3.2 + 4.6 + 3.2 s; at the player's request the shots are held long enough to follow.)
+    const hideTitle = () => {
+      for (const p of this.people.values()) { p.setVisible(false); p.root.scale.set(1, 1, 1); }
+      this.ropes.clear();
+      this.ropes.hideGold();
+      this.islands?.setBeamRate(0.7);
+    };
+    if (!fromTitle) hideTitle();
+    // Five beats, one short line each (about 20 s). Shots on the story clock with their shortest screen time;
+    // each also stretches to fit the line spoken in it.
+    //   1 the plane flies over and the divers jump      2 they land, one waves, the water rises
+    //   3 the lamp comes on, the rescuer steps forward   4 the rescuer fires a rope and slides to the first island
+    //   5 the camera rises and the islands become the chart
     const tl = new Timeline([
-      { to: 3.2, min: 6 },    // S03 drone flyover high over the atoll in clear air: the radio call
-      { to: 3.4, min: 2.2 },  // S04 cabin: the team lines up
-      { to: 4.9, min: 3.6 },  // door open, green light, the first diver goes
-      { to: 6.6, min: 4 },    // drone alongside the door as the others exit
-      { to: 7.9, min: 3 },    // chase drone on the lead diver falling towards the atoll
-      { to: 9.6, min: 4.2 },  // top view: every island and the five canopies over them
-      { to: 11.4, min: 3.6 }, // S05 one full landing on the beach
-      { to: 12.8, min: 4.4 }, // pull out: all five down, the tide turns
+      { to: 3.2, min: 2.8 },   // 1 flyover (blending in from the home screen)
+      { to: 3.4, min: 0.5 },   //   cabin: the team lines up
+      { to: 4.9, min: 1.5 },   //   door open, the first diver goes
+      { to: 6.6, min: 1.5 },   //   alongside the door as the others exit
+      { to: 7.9, min: 1.1 },   //   chase on the lead diver
+      { to: 9.6, min: 1.6 },   // 2 top view: five canopies over the islands
+      { to: 11.4, min: 1.8 },  //   one landing on the beach
+      { to: 12.8, min: 1.8 },  //   pull out: all five down, the water rises
+      { to: 15.5, min: 2.8 },  // 3 the lamp comes on, the rescuer steps forward
+      { to: 19.0, min: 3.6 },  // 4 fire, latch, slide to the first island
+      { to: 21.5, min: 2.4 },  // 5 rise over the atoll: the islands become the chart
     ], INTRO_CUES, lineSeconds, 0.2);
     const radio = new Set(['spkPilot', 'spkBase']);
     for (const cut of [3.2, 4.9, 6.6, 7.9, 9.6, 12.8]) this.dip(q, tl.real(cut));
@@ -481,7 +611,7 @@ export class WorldStage implements Stage {
     tl.at(q, 0, () => {
       // Clear air for the whole jump: no cloud deck or haze between the aircraft and the islands.
       this.env.setCloudLayer(false);
-      this.env.setClearAir(true);
+      this.env.setClearAir(!fromTitle);
       this.plane.group.visible = true;
       this.plane.setDoor(0);
       this.plane.setGearUp();
@@ -499,6 +629,15 @@ export class WorldStage implements Stage {
       this.plane.group.rotateZ(0.02 * Math.sin(t));
       const cam = P.clone().addScaledVector(D, -30 + 6 * u).addScaledVector(side, 7).add(V(0, 7 - 2 * u, 0));
       const lookAt = P.clone().addScaledVector(D, 30).add(V(0, -6, 0)).lerp(V(0, 0, 0), easeInOut(Math.max(0, (u - 0.6) / 0.4)) * 0.55);
+      if (fromTitle && !reduced) {
+        // the home camera lifts away from the lighthouse and swings up to meet the aircraft; the sunset eases
+        // back to afternoon as it climbs
+        const b = easeInOut(Math.min(1, u / 0.55));
+        cam.copy(fromPos.clone().lerp(cam, b));
+        lookAt.copy(fromLook.clone().lerp(lookAt, easeInOut(Math.min(1, u / 0.45))));
+        this.dayOverride = fromDay * (1 - easeInOut(Math.min(1, u / 0.8)));
+        if (u > 0.5) this.env.setClearAir(true);
+      }
       if (reduced) { if (u < 0.01 || u > 0.99) this.rig.cut(cam, lookAt, 48); } else this.rig.cut(cam, lookAt, 48);
       this.stageEnv.loop('engine', true, { gain: Math.min(1, 0.2 + u * 1.6) * (t > 0.9 && t < 2.8 ? 0.5 : 1) });
     });
@@ -561,6 +700,9 @@ export class WorldStage implements Stage {
 
     // 3.2 - 4.9 inside the cabin.
     tl.at(q, 3.2, () => {
+      hideTitle();
+      this.dayOverride = null;
+      this.env.setClearAir(true);
       offsets();
       this.plane.setCabinLight(true);
       this.rig.setClip(0.05, 4000);
@@ -735,68 +877,156 @@ export class WorldStage implements Stage {
       this.stageEnv.sfx('tideRush', { gain: 0.6 });
     });
     tl.span(q, 11.8, 12.7, (u) => { this.floodOverride = this.r.pickups.map(() => 0.12 * Math.sin(Math.PI * u)); });
-    tl.at(q, 12.8, () => {
-      this.floodOverride = null;
-      this.env.setClearAir(false);
-      this.stageEnv.loop('wind', false);
-      // Cut to the rescuer at Base. Same initial state whether played or skipped.
-      this.placeAll({ ...this.blankState(), phase: 'brief' });
-      this.cutToBase();
-    });
+    this.storyRescue(q, tl);
     void r;
     return q;
+  }
+
+  /** Story beats 3-5: the lamp, the first rope, and the rise into the chart view. */
+  private storyRescue(q: Seq, tl: Timeline): void {
+    const isl = this.islands as IslandWorld;
+    const reduced = isReduced();
+    const op = this.person(OPERATOR_ID);
+    const g = this.legGeom(0);
+    const f = this.fireStance(0);
+    const lantern = isl.lanternWorld(V());
+    const back = f.feet.clone().addScaledVector(g.dir, -3.2).addScaledVector(g.side, -1.4);
+    const muzzle = V();
+    const risen = () => this.r.pickups.map(() => 0.22);
+    // 3 - the lamp comes on, the rescuer steps forward
+    tl.at(q, 12.8, () => {
+      this.floodOverride = risen();
+      this.env.setClearAir(false);
+      this.stageEnv.loop('wind', false);
+      this.placeAll({ ...this.blankState(), phase: 'brief' });
+      this.stand(OPERATOR_ID, back, g.yaw, 'idle');
+      op.setLauncher(true);
+    });
+    const lowCam = f.feet.clone().addScaledVector(g.dir, -9).addScaledVector(g.side, 7.5).add(V(0, 2.6, 0));
+    tl.span(q, 12.8, 15.5, (u) => {
+      const chest = op.root.position.clone().add(V(0, 1.3, 0));
+      const k = easeInOut(Math.min(1, Math.max(0, (u - 0.25) / 0.5)));
+      const look = lantern.clone().lerp(chest.addScaledVector(g.dir, 2), k);
+      this.rig.cut(lowCam.clone().add(V(0, reduced ? 0 : -0.6 * u, 0)).addScaledVector(g.dir, reduced ? 0 : 1.5 * u), look, 50);
+    });
+    tl.at(q, 13.0, () => this.stageEnv.sfx('beacon'));
+    tl.span(q, 12.9, 13.6, (u) => isl.setBeacons(u * 0.85), easeOut);
+    tl.at(q, 14.0, () => this.walkTo(OPERATOR_ID, f.feet, f.yaw, reduced ? 0 : tl.real(15.2) - tl.real(14.0), 'aim'));
+    // 4 - fire, latch, slide to the first island
+    tl.at(q, 15.5, () => {
+      this.stand(OPERATOR_ID, f.feet, f.yaw, 'aim');
+      op.setLauncher(true);
+      this.rig.moveToPose(this.aimPose(0), reduced ? 0 : 0.5);
+    });
+    tl.at(q, 16.0, () => { op.setAction('fire', 0.06); this.stageEnv.sfx('airRelease'); if (!reduced) this.rig.addShake(0.3); });
+    const arc = Math.min(6, g.span * 0.04);
+    tl.span(q, 16.0, 16.8, (u) => {
+      op.muzzleWorld(muzzle);
+      this.ropes.setLive(muzzle, g.A, g.B, u, arc * (1 - u * 0.6));
+      op.setSpool(u * 40);
+    });
+    tl.at(q, 16.8, () => {
+      this.stageEnv.sfx('latchClick');
+      this.ropes.hideLive();
+      this.ropes.pin({ a: g.A, b: g.B, sag: g.sag });
+    });
+    const clip = this.clipFeet(0);
+    tl.at(q, 17.0, () => {
+      this.stand(OPERATOR_ID, clip, g.yaw, 'clip');
+      op.setClipped(true);
+      op.setLauncher(false);
+      this.stageEnv.sfx('harnessClick');
+    });
+    tl.at(q, 17.3, () => { op.setAction('hang', 0.12); this.riding.add(OPERATOR_ID); });
+    tl.span(q, 17.3, 18.75, (u) => {
+      const e = easeInOut(u);
+      const axle = cablePoint(g.A, g.B, g.sag, g.u0 + (g.u1 - g.u0) * e);
+      op.hangFrom(axle, g.yaw, reduced ? 0 : -0.22 * Math.sin(Math.PI * u) * (u < 0.5 ? 1 : -0.6));
+      op.setWheelSpin(e * g.span / op.wheelRadius);
+      if (u > 0.78 && op.action === 'hang') op.setAction('brake', 0.2);
+      this.stageEnv.loop('pulley', true, { gain: Math.sin(Math.PI * u) * 0.8 });
+      // a drone alongside the rider, a little behind and above, looking ahead along the line
+      const cam = axle.clone().addScaledVector(g.side, 11).addScaledVector(g.dir, -7).add(V(0, 2.5, 0));
+      const look = axle.clone().addScaledVector(g.dir, 6).add(V(0, -1.5, 0));
+      if (!reduced || u < 0.02 || u > 0.98) this.rig.cut(cam, look, 50);
+    });
+    tl.at(q, 18.75, () => {
+      this.stageEnv.loop('pulley', false);
+      this.riding.delete(OPERATOR_ID);
+      this.stand(OPERATOR_ID, this.arriveFeet(0), g.yaw, 'land');
+      op.setClipped(false);
+      this.stageEnv.sfx('brake', { gain: 0.5 });
+    });
+    // 5 - the camera rises and the islands become the chart (ready for the mission card)
+    let from: { pos: THREE.Vector3; look: THREE.Vector3 } | null = null;
+    tl.span(q, 19.0, 21.5, (u) => {
+      from ??= { pos: this.rig.pose.pos.clone(), look: this.rig.pose.pos.clone().add(V(0, 0, -60).applyQuaternion(this.rig.pose.quat)) };
+      const v = this.topView(0);
+      const k = reduced ? 1 : easeInOut(u);
+      this.rig.cut(from.pos.clone().lerp(v.pos, k), from.look.clone().lerp(v.look, k), 50 + (v.fov - 50) * k);
+    });
+    tl.at(q, 20.6, () => {
+      // far above now: everyone back to where the mission starts, the first rope taken in
+      this.ropes.clear();
+      this.placeAll({ ...this.blankState(), phase: 'brief' });
+    });
+    tl.at(q, 21.5, () => {
+      this.floodOverride = null;
+      isl.setBeacons(0);
+      this.ropes.clear();
+      this.placeAll({ ...this.blankState(), phase: 'brief' });
+      const v = this.topView(0);
+      this.rig.cut(v.pos, v.look, v.fov);
+    });
   }
 
   private blankState(): GameState {
     return { edgeIndex: 0, collectedIds: [], phase: 'plan' } as unknown as GameState;
   }
 
-  private cutToBase(): void {
-    const f = this.fireStance(0);
-    const g = this.legGeom(0);
-    const cam = this.aimPose(0).pos;
-    this.rig.cut(cam, f.feet.clone().add(V(0, 1.3, 0)).addScaledVector(g.dir, 1.5), 46);
-  }
-
-  // ------------------------------------------------------------------ S06 brief
+  // ------------------------------------------------------------------ mission card
+  /**
+   * Behind the mission card: the islands from above, drifting a touch closer, while a light comes on over each
+   * diver's island in turn (in step with the faces on the card). The planning screen then turns this view into the
+   * chart.
+   */
   briefSeq(): Seq {
     this.mode = 'mission';
     const q = new Seq('brief');
-    // Held on the rescuer at Base while the lighthouse says who they are, then a slow lift to the north-up chart
-    // view while it gives the goal.
-    const tl = new Timeline([{ to: 1, min: 2.4 }, { to: 2, min: 3.4 }], BRIEF_CUES, lineSeconds, 0.3);
-    tl.speak(q, (c) => this.stageEnv.say({ speaker: c.speaker, key: c.key }));
-    const f = this.fireStance(0);
-    const g = this.legGeom(0);
-    // start from the clear firing vantage and push gently in on the rescuer
-    let start: THREE.Vector3 | null = null;
-    const basePose = (k: number) => {
-      start ??= this.aimPose(0).pos;
-      const chest = f.feet.clone().add(V(0, 1.3, 0));
-      const cam = start.clone().lerp(chest, 0.28 * k);
-      return { pos: cam, quat: lookQuat(cam, chest.clone().addScaledVector(g.dir, 1.5)), fov: 46 };
-    };
-    tl.at(q, 0, () => {
+    const r = this.r;
+    const reduced = isReduced();
+    const DUR = 3.6;
+    q.at(0, () => {
+      this.ropes.clear();
+      this.ropes.hideGold();
       this.placeAll({ ...this.blankState(), phase: 'brief' });
-      const p0 = basePose(0);
-      this.rig.cut(p0.pos, p0.pos.clone().add(V(0, 0, -1).applyQuaternion(p0.quat)), 46);
-      const op = this.person(OPERATOR_ID);
-      op.setAction('clip', 0.1);
-      op.setClipped(true);
-      this.stageEnv.sfx('harnessClick');
+      const v = this.topView(0);
+      this.rig.cut(v.pos, v.look, v.fov);
     });
-    // a slow push in on the rescuer
-    tl.span(q, 0, 1, (u) => { const p = basePose(u); this.rig.cut(p.pos, p.pos.clone().add(V(0, 0, -1).applyQuaternion(p.quat)), 46); });
-    tl.at(q, 0.2, () => { this.person(OPERATOR_ID).setClipped(false); this.person(OPERATOR_ID).setAction('signal', 0.2); });
-    tl.at(q, 0.85, () => this.person(OPERATOR_ID).setAction('idle', 0.3));
-    tl.at(q, 1.0, () => {
-      // Lift into a north-up view.
-      const b = this.r.bounds;
-      const span = Math.max(b.maxX - b.minX, b.maxY - b.minY) * METRES_PER_UNIT;
-      const h = (span * 0.75) / Math.tan(THREE.MathUtils.degToRad(20));
-      this.rig.moveToPose({ pos: V(0, h, 0), quat: lookQuat(V(0, h, 0), V(0, 0, 0)), fov: 40 }, isReduced() ? 0 : tl.real(2) - tl.real(1) - 0.2);
+    q.span(0, DUR, (u) => {
+      if (reduced) return;
+      const v = this.topView(0.8 * easeInOut(u));
+      this.rig.cut(v.pos, v.look, v.fov);
     });
+    r.pickups.forEach((p, k) => {
+      const t0 = reduced ? 0 : 0.55 + k * 0.32;
+      q.at(t0, () => {
+        this.beacon(ringWorld(r, p.index).setY(DECK_H + 2), DUR - t0 + 0.6);
+        this.stageEnv.sfx('pop', { gain: 0.35, rate: 1 + k * 0.08 });
+      });
+    });
+    q.at(DUR, () => undefined);
     return q;
+  }
+
+  /** A soft light that comes on over a spot in the world (DOM glow anchored to it, like the labels). */
+  private beacon(at: THREE.Vector3, seconds: number): void {
+    const el = document.createElement('div');
+    el.className = 'world-beacon';
+    el.setAttribute('aria-hidden', 'true');
+    el.appendChild(document.createElement('i'));
+    this.overlay.appendChild(el);
+    this.labels.push({ el, at: at.clone(), left: seconds, age: 0, pop: false, center: true });
   }
 
   // ------------------------------------------------------------------ S17/S18 transitions
@@ -993,8 +1223,11 @@ export class WorldStage implements Stage {
     this.ray.set(a, d.divideScalar(len));
     this.ray.far = Math.max(0, len - 0.5);
     this.ray.camera = this.rig.active; // sprites in the group need a camera to raycast
-    return this.ray.intersectObject(this.islands.group, true).length === 0;
+    // the scenery is baked once into a grid (three alone tests every triangle: seconds for a camera search)
+    if (this.rayIndex?.root !== this.islands.group) this.rayIndex = new RayIndex(this.islands.group);
+    return this.rayIndex.clear(this.ray, a, this.ray.ray.direction, this.ray.far);
   }
+  private rayIndex: RayIndex | null = null;
 
   // ------------------------------------------------------------------ S11 rope flight
   flightSeq(st: Readonly<GameState>, shot: ShotPlan, latch: () => void, failed: () => void): Seq {

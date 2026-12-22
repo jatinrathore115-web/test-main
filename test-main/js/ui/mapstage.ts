@@ -7,7 +7,7 @@ import { flightSeconds, type ShotPlan } from '../game/rope';
 import { METRES_PER_UNIT, type Route } from '../game/route';
 import { Seq } from '../game/sequence';
 import { Timeline, type Cue, type Shot } from '../game/beats';
-import { BRIEF_CUES, FINALE_CUES, INTRO_CUES, joinKey, transitionCues } from '../game/script';
+import { FINALE_CUES, INTRO_CUES, joinKey, transitionCues } from '../game/script';
 import { lineSeconds } from './captions';
 import type { Teaching } from '../game/teaching';
 import type { Stage, StageEnv, TideView } from '../world/stage';
@@ -54,15 +54,20 @@ export class MapStage implements Stage {
   }
 
   introSeq(): Seq {
-    const { q, tl } = this.spoken('map-intro', [{ to: 3.2, min: 3 }, { to: 7.9, min: 3 }, { to: 12.8, min: 3 }], INTRO_CUES);
+    // the five story beats on the same story clock as the 3D film
+    const { q, tl } = this.spoken('map-intro', [{ to: 3.2, min: 3 }, { to: 12.8, min: 3 }, { to: 15.5, min: 2.6 }, { to: 19, min: 3 }, { to: 21.5, min: 2.2 }], INTRO_CUES);
     tl.at(q, 0.2, () => this.env.sfx('radioChirp'));
     tl.at(q, 7.9, () => this.env.sfx('fabricSnap'));
     tl.at(q, 10.7, () => this.env.sfx('sandScuff'));
+    tl.at(q, 13.0, () => this.env.sfx('beacon'));
+    tl.at(q, 16.0, () => this.env.sfx('airRelease'));
+    tl.at(q, 16.8, () => this.env.sfx('latchClick'));
     return q;
   }
 
   briefSeq(): Seq {
-    return this.spoken('map-brief', [{ to: 2, min: 1 }], BRIEF_CUES).q;
+    // the mission card holds the screen; nothing is spoken under it
+    return new Seq('map-brief').at(3.6, () => undefined);
   }
 
   transitionSeq(index: number, lessonKey: string | null, replay = false): Seq {

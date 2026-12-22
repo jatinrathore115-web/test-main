@@ -13,11 +13,18 @@ export interface Urgent {
   index: number;
 }
 
-/** The one urgent timer: the next unrescued diver (relays keep timing that person), else the Base cutoff. */
+/**
+ * One clock for the whole mission (it starts at the first Fire): everyone must be home by the route's Base cutoff.
+ * The name shown beside the clock is the next diver still waiting, then Base.
+ */
+export function missionDeadline(route: Route): number {
+  return route.baseCutoff;
+}
+
 export function urgentFor(route: Route, collected: readonly string[]): Urgent {
   const next = route.pickups.find((p) => !collected.includes(p.name as string));
-  if (next) return { deadline: next.deadline as number, kind: 'pickup', name: next.name, index: next.pickup as number };
-  return { deadline: route.baseCutoff, kind: 'base', name: null, index: 5 };
+  if (next) return { deadline: missionDeadline(route), kind: 'pickup', name: next.name, index: next.pickup as number };
+  return { deadline: missionDeadline(route), kind: 'base', name: null, index: 5 };
 }
 
 /** Whole seconds shown on the timer: ceil(deadline - elapsed), clamped at zero. */

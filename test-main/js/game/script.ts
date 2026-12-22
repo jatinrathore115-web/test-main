@@ -4,32 +4,34 @@
 
 import type { Cue } from './beats';
 
-/** S03-S05: the radio call, the jump, the canopies, the landing and the turn of the tide. */
+/**
+ * The opening story, about 20 seconds in five beats, one short line each: the jump, the tide, the hero, the job,
+ * the goal. No maths and no controls here (those belong in practice).
+ */
 export const INTRO_CUES: Cue[] = [
-  { at: 0.35, key: 'voFlyIn', speaker: 'spkPilot' },
-  { at: 1.7, key: 'voFlyReply', speaker: 'spkBase' },
-  { at: 3.2, key: 'voJump', speaker: 'spkPilot' },
-  { at: 4.5, key: 'voGo', speaker: 'spkLead' },
-  { at: 6.6, key: 'voAllOut', speaker: 'spkPilot' },
-  { at: 8.0, key: 'voCanopies', speaker: 'spkLead' },
-  { at: 11.45, key: 'voTide', speaker: 'spkLead' },
-  { at: 12.2, key: 'voOnMyWay', speaker: 'spkBase' },
+  { at: 0.3, key: 'voStory1', speaker: 'spkPilot' },
+  { at: 11.45, key: 'voStory2', speaker: 'spkDiver' },
+  { at: 12.95, key: 'voStory3', speaker: 'spkBase' },
+  { at: 15.6, key: 'voStory4', speaker: 'spkBase' },
+  { at: 19.1, key: 'voStory5', speaker: 'spkBase' },
 ];
 
-/** S06: who the player is (held on the rescuer at Base), then the goal as the view lifts to the chart. */
-export const BRIEF_CUES: Cue[] = [
-  { at: 0.05, key: 'voBriefWho', speaker: 'spkBase' },
-  { at: 1.0, key: 'voBrief', speaker: 'spkBase' },
-];
+/** The mission card speaks its own words on the card itself (no caption box), so it has no cues. */
+export const BRIEF_CUES: Cue[] = [];
+
+/** The card line for each mission ("last" stays true on the last one). */
+export function cardLineKey(index: number, count: number): string {
+  if (index === 0) return 'cardLineFirst';
+  return index === count - 1 ? 'cardLineLast' : 'cardLineMore';
+}
 
 /**
- * S17 / S18: the next mission is announced over the flight, its lesson over the landing. A replay from the recap
- * skips the "X is clear, next drop" line (nothing was just cleared) and keeps only the lesson.
+ * S17 / S18: the next mission is announced over the flight. A replay from the recap skips the "X is clear, next drop"
+ * line (nothing was just cleared).
  */
-export function transitionCues(index: number, lessonKey: string | null, replay = false): Cue[] {
-  const cues: Cue[] = replay ? [] : [{ at: 0.05, key: index === 2 ? 'voNextTwin' : 'voNextKite', speaker: 'spkPilot' }];
-  if (lessonKey) cues.push({ at: replay ? 0.4 : 1.0, key: lessonKey, speaker: 'spkPilot' });
-  return cues;
+export function transitionCues(index: number, _lessonKey: string | null, replay = false): Cue[] {
+  // No lesson line between missions: a hint before the question gives the thinking away (feedback, Island survey).
+  return replay ? [] : [{ at: 0.05, key: index === 2 ? 'voNextTwin' : 'voNextKite', speaker: 'spkPilot' }];
 }
 
 /** S19: the beacons light up. */

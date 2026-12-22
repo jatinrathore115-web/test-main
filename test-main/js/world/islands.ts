@@ -28,6 +28,10 @@ export interface IslandWorld {
   setFlood(perPickup: number[], tideLevel: number): void;
   setGateShut(f: number): void;
   setBeacons(f: number): void;
+  /** How fast the lamp sweeps (radians a second, 0.7 by default; the title slows it to one pass every ~7 s). */
+  setBeamRate(rate: number): void;
+  /** The lantern room at the top of the lighthouse (world). */
+  lanternWorld(out: THREE.Vector3): THREE.Vector3;
   update(dt: number, time: number, day: number): void;
   terraceSpots(): THREE.Vector3[];
   hookWorld(out: THREE.Vector3): THREE.Vector3;
@@ -1556,6 +1560,7 @@ export function buildIslands(route: Route, theme: Theme, tier: 'high' | 'low'): 
   group.add(lantern);
   batch.add(own(new THREE.SphereGeometry(1.35, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2)), redMat, M(lhC.clone().setY(lanternY + 1.1)));
   const beamPivot = new THREE.Group();
+  let beamAngle = 0, beamRate = 0.7;
   beamPivot.position.copy(lhC).setY(lanternY);
   // The lamp's sweep: a soft additive shaft that fades along its length and toward its edges, so it reads as light
   // in the evening air, never as a solid wedge (front faces only: a camera inside it sees nothing).
@@ -1889,9 +1894,16 @@ export function buildIslands(route: Route, theme: Theme, tier: 'high' | 'low'): 
     setBeacons(f) {
       beacons = clamp01(f);
     },
+    setBeamRate(rate) {
+      beamRate = rate;
+    },
+    lanternWorld(out) {
+      return out.set(lhC.x, lanternY, lhC.z);
+    },
     update(_dt, time, day) {
       wind.uTime.value = time;
-      beamPivot.rotation.y = time * 0.7;
+      beamAngle += _dt * beamRate;
+      beamPivot.rotation.y = beamAngle;
       const evening = smooth(0.55, 1.15, day);
       beamMat.uniforms.uOpacity.value = evening * 0.16;
       beamPivot.visible = evening > 0.02;

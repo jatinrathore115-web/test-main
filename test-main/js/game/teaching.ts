@@ -92,6 +92,13 @@ export function diagnose(route: Route, teaching: Teaching, entry: number): Diagn
   }
   const missing = route.perimeter - entry;
   const matches = route.edges.filter((e) => e.length === missing).map((e) => e.number);
+  // Left out the sides at a relay (a corner with no diver): those sides use rope too.
+  const atRelay = route.edges.filter((e) => route.posts[e.from].kind === 'relay' || route.posts[e.to].kind === 'relay');
+  const relayHit = atRelay.filter((e) => e.length === missing).map((e) => e.number);
+  const relayAll = atRelay.reduce((n, e) => n + e.length, 0);
+  if (missing > 0 && (relayHit.length > 0 || (atRelay.length > 0 && relayAll === missing))) {
+    return { kind: 'oneEdgeShort', hintKey: 'hintRelay', highlightEdges: relayHit.length ? relayHit : atRelay.map((e) => e.number), showLoop: false };
+  }
   if (matches.length > 0) return { kind: 'oneEdgeShort', hintKey: 'hintOneEdgeShort', highlightEdges: matches, showLoop: false };
   if (entry < route.perimeter) return { kind: 'short', hintKey: 'hintShort', highlightEdges: [], showLoop: false };
   return { kind: 'long', hintKey: 'hintLong', highlightEdges: [], showLoop: false };

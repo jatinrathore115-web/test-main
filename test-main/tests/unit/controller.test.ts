@@ -206,23 +206,26 @@ describe('controller flow', () => {
     expect(c.state.revealedEdges).toEqual([7]);
   });
 
-  it('times out at exactly the deadline, not one millisecond before', () => {
+  it('times out at exactly the mission deadline, not one millisecond before', () => {
     const c = h.c;
     const t = h.time;
-    t.advance(89.999);
+    enter(c, 54);
+    leg(c); // Jatin joins; the clock started at this first Fire
+    const r = routes[0];
+    t.advance(r.baseCutoff - 0.001);
     c.tick();
-    expect(c.state.phase).toBe('plan');
+    expect(c.state.phase).toBe('target');
     t.advance(0.001);
-    c.dispatch({ type: 'KEY', digit: 5 });
+    c.tick();
     expect(c.state.phase).toBe('tideFail');
     expect(c.state.failure?.kind).toBe('tideIsland');
-    expect(c.state.failure?.name).toBe('Jatin');
+    expect(c.state.failure?.name).toBe('Karan');
     expect(c.state.misses).toBe(0);
     c.dispatch({ type: 'TIDE_DONE', token: c.state.token });
     expect(c.state.phase).toBe('retry');
   });
 
-  it('every deadline: one millisecond before is safe, at and after time out', () => {
+  it('the one deadline: one millisecond before is safe, at and after time out', () => {
     for (const r of routes) {
       const idx = routes.indexOf(r);
       for (let k = 0; k < 6; k++) {
@@ -237,13 +240,18 @@ describe('controller flow', () => {
             finishSequences(c);
           }
           enter(c, r.perimeter);
-          // Secure the first k divers (legs up to the k-th pickup), with no time passing.
+          // Fire once (the clock starts), then secure the first k divers, with no time passing.
+          leg(c);
           while (c.state.collectedIds.length < k) leg(c);
-          if (k === 5) expect(c.urgent().kind).toBe('base');
-          hh.time.advance(r.deadlines[k] + delta);
+          if (c.state.phase !== 'target') continue;
+          const kind = c.urgent().kind;
+          hh.time.advance(r.baseCutoff + delta);
           c.tick();
           if (delta < 0) expect(c.state.phase).toBe('target');
-          else expect(c.state.phase).toBe('tideFail');
+          else {
+            expect(c.state.phase).toBe('tideFail');
+            expect(c.state.failure?.kind).toBe(kind === 'base' ? 'tideBase' : 'tideIsland');
+          }
         }
       }
     }
@@ -252,13 +260,17 @@ describe('controller flow', () => {
   it('a shot started in time secures its post before the clock advances again', () => {
     const c = h.c;
     enter(c, 54);
-    h.time.advance(89.9);
+    leg(c);
+    const cut = routes[0].baseCutoff - 0.1;
+    h.time.advance(cut);
+    c.settled();
     c.dispatch({ type: 'FIRE' });
     h.time.advance(500); // travel: the clock is frozen
     c.dispatch({ type: 'LATCH', token: c.state.token });
     c.dispatch({ type: 'SLIDE_DONE', token: c.state.token });
-    expect(c.state.collectedIds).toEqual(['Jatin']);
-    expect(c.clock.elapsed()).toBeCloseTo(89.9, 3);
+    expect(c.state.phase).toBe('target'); // landed safely, no timeout mid-leg
+    expect(c.state.edgeIndex).toBe(2);
+    expect(c.clock.elapsed()).toBeCloseTo(cut, 3);
   });
 
   it('pause freezes the clock and blocks input', () => {
@@ -304,11 +316,13 @@ describe('controller flow', () => {
     expect(c.state.earned).toBe(3);
   });
 
-  it('warns once at 20 s and pulses once at 8 s for each deadline', () => {
+  it('warns once at 20 s and pulses once at 8 s before the mission deadline', () => {
     const c = h.c;
     const cues: string[] = [];
     c.onCue((q) => cues.push(q.type));
-    h.time.advance(70);
+    enter(c, 54);
+    leg(c);
+    h.time.advance(routes[0].baseCutoff - 20);
     c.tick();
     c.tick();
     h.time.advance(12);

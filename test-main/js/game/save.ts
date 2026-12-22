@@ -50,6 +50,8 @@ export interface Checkpoint {
 export interface Progress {
   best: BestTable;
   practiceDone: boolean;
+  /** The opening story has played once (Settings offers it again). */
+  storySeen: boolean;
   /** Missions finished in the current campaign (for the recap). */
   campaignDone: string[];
 }
@@ -61,7 +63,7 @@ export interface SaveFile {
   checkpoint: Checkpoint | null;
 }
 
-export const emptyProgress = (): Progress => ({ best: {}, practiceDone: false, campaignDone: [] });
+export const emptyProgress = (): Progress => ({ best: {}, practiceDone: false, storySeen: false, campaignDone: [] });
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const isInt = (v: unknown, lo: number, hi: number): v is number => Number.isInteger(v) && (v as number) >= lo && (v as number) <= hi;
@@ -86,6 +88,7 @@ export function validProgress(raw: unknown, routes: readonly Route[]): Progress 
     }
   }
   if (typeof raw.practiceDone === 'boolean') p.practiceDone = raw.practiceDone;
+  if (typeof raw.storySeen === 'boolean') p.storySeen = raw.storySeen;
   if (Array.isArray(raw.campaignDone)) p.campaignDone = ids.filter((id) => (raw.campaignDone as unknown[]).includes(id));
   return p;
 }

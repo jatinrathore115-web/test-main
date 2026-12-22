@@ -184,7 +184,8 @@ button { font: inherit; color: inherit; }
 .desk__body { display: grid; grid-template-columns: 1fr var(--side-w); min-height: 0; }
 .chart-slot { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column;
   padding: calc(var(--pad) * 1.2) calc(var(--pad) * 1.6) calc(var(--pad) * 0.8) calc(var(--pad) * 1.6 + var(--safe-l));
-  background-color: var(--chart-tint);
+  /* a clean chart: no islands showing through (the planning entry fades this in over them) */
+  background-color: rgba(19, 67, 86, var(--slot-a, 1));
   background-image: linear-gradient(rgba(247, 251, 247, 0.04) 1px, transparent 1px), linear-gradient(90deg, rgba(247, 251, 247, 0.04) 1px, transparent 1px);
   background-size: 44px 44px; }
 .app.is-map .chart-slot { background-color: var(--chart); }
@@ -453,3 +454,188 @@ button { font: inherit; color: inherit; }
 }
 /* The recap prints the closing line itself; the voice still says it, without a second copy on top of it. */
 .app[data-phase="recap"] .captions { display: none; }
+
+/* ================================================================ feedback pass: home, story, card, practice */
+
+/* ---- home screen: copy on the calm left, the lighthouse and rescuer carry the right ---- */
+.title-screen { justify-content: center; align-items: flex-start;
+  background: linear-gradient(90deg, rgba(6, 22, 34, 0.55) 0%, rgba(6, 22, 34, 0.18) 38%, rgba(6, 22, 34, 0) 60%); }
+.title__copy { display: flex; flex-direction: column; align-items: flex-start; gap: clamp(12px, 2.4vmin, 24px); max-width: min(620px, 56vw); }
+.title__tools { position: absolute; top: calc(var(--pad) + var(--safe-t)); right: calc(var(--pad) + var(--safe-r)); display: flex; gap: 8px; }
+.title__icon { background: rgba(6, 29, 43, 0.55); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
+.title__icon:hover { background: rgba(6, 29, 43, 0.8); }
+.logo { margin: 0; font-family: var(--font-display); font-weight: 800; text-transform: uppercase; line-height: 0.88; letter-spacing: 0.01em;
+  font-size: clamp(52px, 11vmin, 148px); color: var(--white); text-shadow: 0 4px 28px rgba(4, 24, 38, 0.5); }
+.logo__row { display: block; }
+.logo__row--b { color: #ffe7a8; }
+.logo__light { position: relative; display: inline-block; }
+.logo__word { position: relative; z-index: 1; }
+/* the lamp's beam behind "Light": a soft cone from the left that breathes as the real beam passes */
+.logo__beam { position: absolute; z-index: 0; left: -18%; top: 50%; width: 150%; height: 150%; transform: translateY(-50%); transform-origin: 0 50%;
+  background: radial-gradient(ellipse 60% 48% at 10% 50%, rgba(255, 231, 168, 0.62), rgba(255, 191, 71, 0.22) 46%, rgba(255, 191, 71, 0) 72%);
+  clip-path: polygon(0 44%, 100% 0, 100% 100%, 0 56%); filter: blur(2px); pointer-events: none; animation: beam-breathe 7s ease-in-out infinite; }
+@keyframes beam-breathe { 0%, 100% { opacity: 0.55; } 45% { opacity: 1; } }
+.title__tagline { margin: 0; font-size: var(--fs-2); font-weight: 700; color: var(--white); text-shadow: 0 2px 14px rgba(4, 24, 38, 0.7); }
+.title-screen__actions { gap: 12px; }
+.title__stars { margin: 0; display: inline-flex; align-items: center; gap: 8px; font-weight: 700; color: var(--white); padding: 6px 14px; border-radius: 99px; background: rgba(6, 29, 43, 0.6); }
+.title__stars .icon { color: var(--amber); width: 22px; height: 22px; }
+/* the main button: big and yellow, clear hover / pressed / focus states, a slow pulse after 4 s of no input */
+.btn--hero { min-height: 68px; padding: 0 34px; font-size: var(--fs-3); border-radius: 18px; box-shadow: 0 6px 0 var(--amber-dark), 0 14px 30px rgba(0, 0, 0, 0.28); }
+.btn--hero:hover { background: #ffcd66; transform: translateY(-2px); box-shadow: 0 8px 0 var(--amber-dark), 0 18px 34px rgba(0, 0, 0, 0.3); }
+.btn--hero:active { transform: translateY(4px); box-shadow: 0 2px 0 var(--amber-dark), 0 6px 14px rgba(0, 0, 0, 0.25); }
+.btn--hero:focus-visible { outline: 3px solid var(--white); outline-offset: 4px; }
+.btn--hero.is-idle { animation: hero-pulse 1.8s ease-in-out infinite; }
+/* glow only (no size change), so the button never moves under the pointer */
+@keyframes hero-pulse { 0% { box-shadow: 0 6px 0 var(--amber-dark), 0 0 0 0 rgba(255, 191, 71, 0.75); }
+  70%, 100% { box-shadow: 0 6px 0 var(--amber-dark), 0 0 0 22px rgba(255, 191, 71, 0); } }
+.title__new { min-height: 56px; }
+@media (orientation: portrait) {
+  .title-screen { justify-content: flex-end; background: linear-gradient(0deg, rgba(6, 22, 34, 0.7) 0%, rgba(6, 22, 34, 0.2) 45%, rgba(6, 22, 34, 0) 65%); }
+  .title__copy { max-width: 100%; }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  .logo { font-size: clamp(40px, 13vmin, 70px); }
+  .btn--hero { min-height: 52px; font-size: var(--fs-2); }
+  .title__copy { gap: 8px; }
+}
+
+/* ---- the opening story: Skip in reach the whole time, captions clear of it ---- */
+.skip { z-index: 18; }
+.app[data-phase="intro"] .captions { max-width: min(560px, calc(100vw - 220px)); }
+
+/* ---- mission card ---- */
+.mcard { position: absolute; inset: 0; display: grid; place-items: center; padding: calc(var(--pad) + var(--safe-t)) var(--pad) calc(var(--pad) + var(--safe-b)); cursor: pointer; z-index: 6;
+  background: radial-gradient(ellipse at center, rgba(6, 22, 34, 0.35), rgba(6, 22, 34, 0) 70%); }
+.mcard:focus { outline: none; }
+.mcard__card { width: min(560px, 100%); padding: clamp(18px, 3.4vmin, 34px) clamp(20px, 4vmin, 40px); border-radius: 22px; text-align: center;
+  background: rgba(9, 40, 58, 0.9); box-shadow: 0 0 0 2px rgba(255, 191, 71, 0.35) inset, 0 18px 50px rgba(0, 0, 0, 0.35); display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.mcard__kicker { margin: 0; color: var(--amber); font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; font-size: var(--fs-1); }
+.mcard__name-h { margin: 0; font-family: var(--font-display); font-weight: 800; text-transform: uppercase; font-size: clamp(38px, 7vmin, 72px); line-height: 0.95; }
+.mcard__line { margin: 2px 0 6px; font-size: var(--fs-2); font-weight: 700; }
+.mcard__faces { list-style: none; margin: 6px 0 0; padding: 0; display: flex; gap: clamp(8px, 1.8vmin, 16px); justify-content: center; flex-wrap: wrap; }
+.mcard__diver { display: flex; flex-direction: column; align-items: center; gap: 4px; opacity: 0.45; transition: opacity 0.3s ease-out; }
+.mcard__diver.is-lit { opacity: 1; }
+.mcard__diver .face { box-shadow: 0 0 0 3px rgba(247, 251, 247, 0.25); transition: box-shadow 0.3s ease-out; }
+.mcard__diver.is-lit .face { box-shadow: 0 0 0 3px var(--amber), 0 0 18px rgba(255, 191, 71, 0.6); }
+.mcard__name { font-size: var(--fs-0); font-weight: 700; color: var(--muted); }
+.mcard__track { display: block; width: 100%; height: 4px; margin-top: 10px; border-radius: 4px; background: rgba(247, 251, 247, 0.12); overflow: hidden; }
+.mcard__bar { display: block; height: 100%; background: var(--amber); transform-origin: 0 50%; transform: scaleX(0); }
+/* upright phones: the card's words sit at the top, the islands stay in view below */
+@media (orientation: portrait) {
+  .mcard { place-items: start center; padding-top: calc(var(--pad) * 2 + var(--safe-t)); }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  .mcard__card { padding: 12px 18px; gap: 4px; }
+  .mcard__diver .face { width: 44px !important; height: 44px !important; }
+}
+
+/* crew faces (a crop of each person's own sprite) */
+.face { display: inline-block; border-radius: 50%; overflow: hidden; background: linear-gradient(180deg, #2c6a86, #134356); position: relative; flex: none; }
+.face__img { position: absolute; inset: 0; background-repeat: no-repeat; image-rendering: auto; }
+
+/* lights over the divers' islands behind the card */
+.world-beacon { position: absolute; left: 0; top: 0; width: 54px; height: 54px; pointer-events: none !important; will-change: transform, opacity; }
+.world-beacon i { position: absolute; inset: 0; border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 246, 214, 1) 0 14%, rgba(255, 210, 110, 0.75) 30%, rgba(255, 191, 71, 0) 70%);
+  animation: beacon-on 0.5s cubic-bezier(0.2, 1.6, 0.4, 1) both, beacon-glow 1.6s ease-in-out 0.5s infinite; }
+@keyframes beacon-on { from { transform: scale(0); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+@keyframes beacon-glow { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.25); } }
+
+/* ---- planning chart: diver names by their corners ---- */
+.c-name { fill: var(--white); font-weight: 700; paint-order: stroke; stroke: rgba(9, 40, 58, 0.9); stroke-width: 4px; stroke-linejoin: round; }
+.c-name.is-safe { fill: var(--mint); }
+.c-name.is-flooded { fill: #7fa7b3; }
+
+/* ---- HUD: the next diver and the one clock ---- */
+.hud__center { gap: 16px; }
+.hud__clock { display: inline-flex; align-items: center; gap: 8px; }
+.hud__center.is-waiting .timer__time { color: var(--white); opacity: 0.85; }
+
+/* ---- practice ---- */
+.practice__skip { position: absolute; top: calc(var(--pad) + var(--safe-t)); right: calc(var(--pad) + var(--safe-r)); min-height: 40px; padding: 0 14px; font-size: var(--fs-0);
+  background: rgba(6, 29, 43, 0.7); z-index: 2; }
+.practice__card { width: min(1000px, 100%); }
+.practice__chart { padding: 16px 18px 12px; }
+.practice__legend { justify-content: center; gap: 6px 16px; padding-top: 4px; }
+.practice__legend svg { width: 22px; height: 22px; }
+.practice__side { gap: 10px; }
+.practice__copy { flex: 1; min-height: 0; }
+.practice__say { margin: 0; }
+.practice__progress { display: flex; align-items: center; gap: 12px; }
+.practice__pips { display: inline-flex; gap: 6px; }
+.practice__pips i { width: 26px; height: 8px; border-radius: 4px; background: rgba(247, 251, 247, 0.18); transition: background-color 0.2s ease-out; }
+.practice__pips i.on { background: var(--amber); }
+.practice__count { font-weight: 700; color: var(--muted); }
+.practice__note { margin: 0; min-height: 1.35em; font-weight: 700; color: #ffb3a6; }
+.practice__note.is-good { color: var(--mint); }
+.practice__note:empty { display: block; }
+.practice__help { margin: 0; color: var(--amber); }
+.practice__row { display: grid; grid-template-columns: 1fr 1.3fr; gap: 10px; }
+.practice__erase { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; }
+.practice__erase .icon { width: 22px; height: 22px; }
+.practice__ok { min-height: 48px; }
+.practice__ready { color: var(--amber); }
+.practice .key[disabled], .practice__row button[disabled] { opacity: 0.45; cursor: default; }
+.pr-svg { overflow: visible; }
+.pr-svg text { font-family: var(--font-ui); font-weight: 700; }
+.pr-outline { fill: rgba(9, 40, 58, 0.55); }
+.pr-side { stroke: rgba(247, 251, 247, 0.32); stroke-width: 0.06; stroke-linecap: round; transition: stroke 0.2s ease-out; }
+.pr-side.is-on { stroke: transparent; }
+.pr-side.is-blink { animation: side-blink 1s ease-in-out 1; }
+@keyframes side-blink { 0%, 100% { stroke: rgba(247, 251, 247, 0.32); stroke-width: 0.06; } 40% { stroke: #ffbf47; stroke-width: 0.16; } }
+.pr-lit { stroke: #ffbf47; stroke-width: 0.13; stroke-linecap: round; }
+.pr-len { fill: #f7fbf7; font-size: 0.38px; }
+.pr-len.is-on { fill: #ffbf47; }
+.pr-guide { stroke: #9fb8bf; stroke-width: 0.04; stroke-dasharray: 0.14 0.12; transition: stroke 0.15s ease-out; }
+.pr-guide.is-wrong { stroke: #ff755e; stroke-width: 0.07; }
+.pr-guide-chip rect { fill: rgba(80, 113, 124, 0.85); }
+.pr-guide-chip text { fill: #e6f0f2; font-size: 0.32px; }
+.pr-diver circle { fill: #f7fbf7; stroke: #09283a; stroke-width: 0.04; }
+.pr-diver text { fill: #09283a; font-size: 0.24px; }
+.pr-relay rect { fill: #09283a; stroke: #72e1cf; stroke-width: 0.05; }
+.pr-relay circle { fill: #72e1cf; }
+.practice .pr-hit { stroke: transparent; stroke-width: 0.5; stroke-linecap: round; cursor: pointer; outline: none; transition: stroke 160ms ease-out; }
+.practice .pr-hit--guide { stroke-width: 0.36; }
+.practice .pr-hit:hover, .practice .pr-hit:focus-visible { stroke: rgba(255, 191, 71, 0.3); }
+.practice .pr-hit--guide:hover, .practice .pr-hit--guide:focus-visible { stroke: rgba(159, 184, 191, 0.25); }
+.practice .pr-hit.is-done { pointer-events: none; stroke: transparent; }
+.pr-glow { fill: rgba(255, 191, 71, 0.16); stroke: #ffe3a8; stroke-width: 0.2; stroke-linejoin: round; }
+.pr-ghost polyline { fill: none; stroke: #ff755e; stroke-width: 0.09; stroke-dasharray: 0.16 0.1; stroke-linecap: round; stroke-linejoin: round; }
+.pr-ghost__end circle { fill: #ff755e; stroke: #f7fbf7; stroke-width: 0.03; }
+.pr-ghost__end path { stroke: #f7fbf7; stroke-width: 0.035; }
+.pr-ghost__coil { fill: none; stroke: #ff755e; stroke-width: 0.08; stroke-linecap: round; }
+.pr-ghost__lab { fill: #ff755e; font-size: 0.3px; }
+.pr-comet { fill: #ffe3a8; filter: drop-shadow(0 0 0.08px #ffbf47); }
+.pr-load { display: flex; align-items: center; gap: 14px; padding: 10px 14px; border-radius: 14px; background: rgba(247, 251, 247, 0.05); }
+.pr-launcher { width: min(170px, 46%); height: auto; flex: none; }
+.pr-launcher__body { fill: #1d4b5f; stroke: #72e1cf; stroke-width: 0.05; }
+.pr-launcher__muzzle { fill: #ffbf47; }
+.pr-spool__rim { fill: #09283a; stroke: #9fb8bf; stroke-width: 0.06; }
+.pr-spool__hub { fill: #ffbf47; }
+.pr-spool__spoke { stroke: #09283a; stroke-width: 0.06; }
+.pr-wrap { fill: none; stroke: #e8b923; stroke-width: 0.07; }
+.pr-load__count { margin: 0; font-weight: 700; color: var(--muted); }
+.pr-load__num { font-size: var(--fs-num); color: var(--amber); }
+@media (orientation: landscape) and (max-height: 520px) {
+  .practice { padding-top: calc(var(--pad) * 0.6 + var(--safe-t)); padding-bottom: calc(var(--pad) * 0.6 + var(--safe-b)); }
+  .practice__chart { padding: 8px 10px 6px; }
+  .practice__chart .kicker { margin-bottom: 0; }
+  .practice__legend { display: none; }
+  .practice__side { padding: 10px 12px; gap: 6px; }
+  .practice__copy { gap: 6px; }
+  .practice .key { min-height: 38px; font-size: 18px; }
+  .practice .entry { height: 42px; font-size: 26px; }
+  .practice__erase, .practice__ok { min-height: 40px; }
+  .practice .btn--big { min-height: 46px; }
+  .practice__skip { min-height: 34px; }
+}
+/* short landscape: the card fills the height, so it starts below the top-right "Skip practice" pill */
+@media (orientation: landscape) and (max-height: 640px) {
+  .practice { padding-top: calc(var(--pad) + var(--safe-t) + 46px); }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  .practice { padding-top: calc(var(--pad) + var(--safe-t) + 38px); }
+}
+@media (orientation: portrait) {
+  .practice__card { max-height: calc(100% - 44px); overflow: auto; }
+}

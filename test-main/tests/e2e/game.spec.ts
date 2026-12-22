@@ -48,9 +48,8 @@ async function play(page: Page, answers: string[], stop: (s: Snap) => boolean, t
     switch (s.phase) {
       case 'title': await press(page, 'start'); break;
       case 'intro': case 'transition': case 'finale': await press(page, 'skip'); break;
-      case 'brief': await press(page, 'got-it'); await press(page, 'skip'); break;
+      case 'brief': await press(page, 'mission-card'); break; // the mission card moves on when tapped
       case 'practice': await press(page, 'skip-practice'); break;
-      case 'survey': await press(page, 'ready'); break;
       case 'plan':
         if (!s.entered && answers.length) {
           await page.waitForTimeout(300);
@@ -133,10 +132,79 @@ test.describe('missions through the UI', () => {
   });
 });
 
+test.describe('first run', () => {
+  test('story once, then practice, the mission card and the plan; a returning player continues without the story', async ({ page }) => {
+    const { errors } = await boot(page);
+    await expect(tid(page, 'start')).toContainText(/start rescue/i);
+    await tid(page, 'start').click();
+    await waitPhase(page, 'intro');
+    await expect(tid(page, 'skip')).toBeVisible();
+    await tid(page, 'skip').click();
+    await waitPhase(page, 'practice');
+    await tid(page, 'skip-practice').click();
+    await waitPhase(page, 'brief');
+    await expect(tid(page, 'mission-card')).toContainText(/5 divers are waiting/i);
+    await waitPhase(page, 'plan', 10_000); // the card moves on by itself
+    expect((await state(page)).elapsed).toBe(0);
+    await page.reload();
+    await page.waitForFunction(() => (document.getElementById('boot') as HTMLElement | null)?.hidden === true, null, { timeout: 90_000 });
+    await expect(tid(page, 'start')).toContainText(/continue: mission 1/i);
+    await expect(tid(page, 'new-game')).toBeVisible();
+    await tid(page, 'start').click();
+    await waitPhase(page, /brief|plan/); // no story the second time
+    expect(errors).toEqual([]);
+  });
+
+  test('practice plays through by pointer: sides, a short answer, the right one, Load, Fire, Start Mission 1', async ({ page }) => {
+    await boot(page);
+    await play(page, [], (s) => s.phase === 'practice');
+    await page.waitForTimeout(1200);
+    // the sides are SVG lines (a vertical one has no width, so Playwright never calls it visible): click them directly
+    const side = (id: string) => page.locator(`[data-testid="${id}"]`).click({ force: true });
+    await side('practice-guide');
+    await expect(tid(page, 'practice-note')).toContainText(/doesn't go there/i);
+    for (const i of [0, 1, 2, 3]) await side(`practice-edge-${i}`);
+    await expect(tid(page, 'practice-entry')).toBeVisible();
+    await expect(tid(page, 'practice-sum')).toHaveCount(0); // no sum before the answer
+    const key = (d: string) => page.locator(`.practice__keys [data-key="${d}"]`).click();
+    await key('1'); await key('1');
+    await tid(page, 'practice-erase').click();
+    await key('0');
+    await tid(page, 'practice-check').click();
+    await expect(tid(page, 'practice-note')).toContainText(/ran out/i);
+    await page.waitForTimeout(1800);
+    await key('1'); await key('2');
+    await tid(page, 'practice-check').click();
+    await expect(tid(page, 'practice-sum')).toContainText('= 12');
+    await tid(page, 'practice-load').click();
+    await expect(tid(page, 'practice-loaded')).toHaveText('12', { timeout: 5000 });
+    await tid(page, 'practice-fire').click();
+    await tid(page, 'got-it').click({ timeout: 8000 });
+    await waitPhase(page, 'brief');
+  });
+
+  test('Watch story in settings replays the story and comes back home', async ({ page }) => {
+    await boot(page);
+    await play(page, [], (s) => s.phase === 'plan');
+    await page.reload();
+    await page.waitForFunction(() => (document.getElementById('boot') as HTMLElement | null)?.hidden === true, null, { timeout: 90_000 });
+    await tid(page, 'settings').click();
+    await tid(page, 'watch-story').click();
+    await waitPhase(page, 'intro');
+    await tid(page, 'skip').click();
+    await waitPhase(page, 'title');
+    await expect(tid(page, 'start')).toContainText(/continue/i);
+  });
+});
+
 test.describe('tide', () => {
-  test('the tide runs while aiming, stops in the pause menu and resumes from its buttons @cross', async ({ page }) => {
+  test('the clock waits for the first Fire, then runs while aiming, stops in the pause menu and resumes @cross', async ({ page }) => {
     await boot(page);
     await play(page, ['54'], (s) => s.phase === 'target' && !s.holds.includes('settle'));
+    await page.waitForTimeout(1200);
+    expect((await state(page)).elapsed, 'no clock before the first Fire').toBe(0);
+    await play(page, [], (s) => s.phase === 'target' && s.edgeIndex === 1 && !s.holds.includes('settle'), 60_000);
+    // play() fires at once; hold here and let the clock run
     const a = (await state(page)).elapsed;
     await page.waitForTimeout(1200);
     const b = (await state(page)).elapsed;
@@ -153,17 +221,17 @@ test.describe('tide', () => {
     expect((await state(page)).elapsed).toBeGreaterThan(c + 0.8);
   });
 
-  test('timing out before the first pickup opens the tide retry; untimed practice still plays @cross', async ({ page }) => {
+  test('running out of time before everyone is in opens the tide retry; untimed practice still plays @cross', async ({ page }) => {
     await boot(page);
-    // Jump only once the clock runs (it holds while the view settles), and press nothing until the tide has won.
-    await play(page, ['54'], (s) => s.phase === 'target' && !s.holds.includes('settle'));
-    await advance(page, 95);
+    // The one mission clock starts at the first Fire: jump once it runs, and press nothing until the tide has won.
+    await play(page, ['54'], (s) => s.phase === 'target' && s.edgeIndex === 1 && !s.holds.includes('settle'));
+    await advance(page, 400);
     await waitPhase(page, /tideFail|retry/);
     await play(page, [], (s) => s.phase === 'retry');
     expect((await state(page)).failure).toBe('tideIsland');
     await expect(tid(page, 'tide-title')).toContainText(/tide reached/i);
     await tid(page, 'untimed').click();
-    await waitPhase(page, /plan|survey/);
+    await waitPhase(page, /plan/);
   });
 
   test('a Base timeout after everyone joined says the gate closed', async ({ page }) => {
@@ -184,20 +252,20 @@ test.describe('robustness', () => {
     await tid(page, 'map-view').click();
     await page.waitForFunction(() => (document.getElementById('boot') as HTMLElement).hidden);
     expect((await state(page)).mode).toBe('map');
-    await play(page, [], (s) => s.phase === 'survey');
+    await play(page, [], (s) => s.phase === 'plan');
   });
 
   test('a corrupt save is reported and replaced safely', async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem('llr.save', '{"version":3,"progress":{"best":"lots"'));
     await boot(page);
     await expect(page.locator('.notice')).toBeVisible();
-    await play(page, [], (s) => s.phase === 'survey');
+    await play(page, [], (s) => s.phase === 'plan');
   });
 
   test('ten restarts keep the same number of listeners; Escape pauses and resumes', async ({ page }) => {
     test.setTimeout(300_000);
     await boot(page);
-    await play(page, [], (s) => s.phase === 'survey');
+    await play(page, [], (s) => s.phase === 'plan');
     const count = () => page.evaluate(() => (window as unknown as Hooks).__LLR.stats().listeners);
     const first = await count();
     for (let i = 0; i < 10; i++) {
@@ -206,7 +274,7 @@ test.describe('robustness', () => {
       await tid(page, 'restart').click();
       await tid(page, 'confirm-ok').click();
       await page.waitForTimeout(300);
-      await play(page, [], (s) => s.phase === 'survey');
+      await play(page, [], (s) => s.phase === 'plan');
     }
     expect(await count()).toBe(first);
     await page.keyboard.press('Escape');

@@ -63,12 +63,19 @@ export interface GameState {
   canContinue: boolean;
   /** The save could not be read and was reset. */
   saveCorrupt: boolean;
+  /** The mission clock has started (it starts at the first Fire of an attempt). */
+  started: boolean;
+  /** The story is being watched again from Settings (it returns to the title when it ends). */
+  storyOnly: boolean;
+  /** Mission number (0-based) that Continue would resume, for the title button. */
+  continueMission: number | null;
 }
 
 export type GameEvent =
   | { type: 'BOOTED' }
   | { type: 'START' }
   | { type: 'CONTINUE' }
+  | { type: 'WATCH_STORY' }
   | { type: 'INTRO_DONE'; token: number }
   | { type: 'BRIEF_DONE'; token: number }
   | { type: 'PRACTICE_DONE' }
@@ -107,7 +114,10 @@ export type Cue =
 type Listener = (s: Readonly<GameState>, prev: Readonly<GameState>, ev: GameEvent | { type: 'TICK' }) => void;
 type CueListener = (c: Cue) => void;
 
-const TIMED_PHASES: Phase[] = ['plan', 'target'];
+/** Phases in which the mission clock counts (once the first rope has been fired). */
+const TIMED_PHASES: Phase[] = ['target'];
+/** Phases whose panel slides in before input is accepted (the 'settle' hold). */
+const SETTLE_PHASES: Phase[] = ['plan', 'target'];
 const INPUT_WHILE_PAUSED = new Set<GameEvent['type']>(['RESUME', 'RESTART_MISSION', 'HOME', 'SETTINGS', 'PAUSE']);
 
 export interface ControllerOptions {
@@ -125,7 +135,7 @@ export class GameController {
   private s: GameState;
   private listeners = new Set<Listener>();
   private cueListeners = new Set<CueListener>();
-  private warned = { rising: -1, pulse: -1 };
+  private warned = { rising: false, pulse: false };
   private dispatching = false;
   private queue: (GameEvent | { type: 'TICK' })[] = [];
 
@@ -141,6 +151,8 @@ export class GameController {
       token: 1, shot: null, failure: null, lastEntry: null, untimed: false, paused: false, mode: 'campaign',
       progress: loaded.file.progress, joined: null, earned: 0,
       canContinue: !!loaded.file.checkpoint && loaded.file.checkpoint.phase !== 'recap', saveCorrupt: loaded.corrupt,
+      started: false, storyOnly: false,
+      continueMission: loaded.file.checkpoint && loaded.file.checkpoint.phase !== 'recap' ? loaded.file.checkpoint.missionIndex : null,
     };
     this.savedCheckpoint = loaded.file.checkpoint;
   }
@@ -162,6 +174,11 @@ export class GameController {
   /** Whether the active clock counts in this state (independent of holds). */
   get timed(): boolean {
     return !this.s.untimed && !this.s.settings.relaxedTide;
+  }
+
+  /** The clock is counting in this state (timed, started, in a rescue phase). */
+  private counting(s: Readonly<GameState> = this.s): boolean {
+    return TIMED_PHASES.includes(s.phase) && s.started && !s.untimed && !s.settings.relaxedTide;
   }
 
   /** The next post this leg aims at, derived from state. */
@@ -217,25 +234,25 @@ export class GameController {
   }
 
   private applyTick(): void {
-    if (!TIMED_PHASES.includes(this.s.phase) || this.s.paused || !this.timed) return;
+    if (!this.counting() || this.s.paused) return;
     const elapsed = this.clock.elapsed();
     if (this.checkTimeout(elapsed, { type: 'TICK' })) return;
     const urgent = this.urgent();
     const left = urgent.deadline - elapsed;
-    if (left <= 20 && this.warned.rising !== urgent.index) {
-      this.warned.rising = urgent.index;
+    if (left <= 20 && !this.warned.rising) {
+      this.warned.rising = true;
       this.emitCue({ type: 'rising', urgent });
     }
-    if (left <= 8 && this.warned.pulse !== urgent.index) {
-      this.warned.pulse = urgent.index;
+    if (left <= 8 && !this.warned.pulse) {
+      this.warned.pulse = true;
       this.emitCue({ type: 'pulse', urgent });
     }
     if (Math.abs(elapsed - this.s.elapsedActive) >= 0.05) this.commit({ ...this.s, elapsedActive: elapsed }, { type: 'TICK' });
   }
 
-  /** Timeout wins at elapsed >= deadline. Returns true when the attempt ended. */
+  /** Timeout wins at elapsed >= deadline, checked only while it is the player's turn to fire. */
   private checkTimeout(elapsed: number, ev: GameEvent | { type: 'TICK' }): boolean {
-    if (!TIMED_PHASES.includes(this.s.phase) || !this.timed) return false;
+    if (this.s.phase !== 'target' || !this.counting()) return false;
     const urgent = this.urgent();
     if (!isExpired(urgent.deadline, elapsed)) return false;
     const failure: Failure = {
@@ -251,7 +268,7 @@ export class GameController {
     const s = this.s;
     if (s.paused && !INPUT_WHILE_PAUSED.has(ev.type)) return false;
     // Read the clock again before applying any player input in a timed phase.
-    if (TIMED_PHASES.includes(s.phase) && ['KEY', 'ERASE', 'CLEAR', 'LOAD', 'FIRE'].includes(ev.type)) {
+    if (s.phase === 'target' && ev.type === 'FIRE') {
       if (this.checkTimeout(this.clock.elapsed(), ev)) return false;
     }
     if ('token' in ev && ev.token !== s.token) return false; // stale callback
@@ -269,20 +286,34 @@ export class GameController {
         return this.startCampaign(ev, true);
       case 'CONTINUE':
         return s.phase === 'title' && this.restore(ev);
-      case 'INTRO_DONE':
+      case 'WATCH_STORY':
+        if (s.phase !== 'title') return false;
+        return this.go({ ...s, phase: 'intro', storyOnly: true, paused: false }, ev);
+      case 'INTRO_DONE': {
         if (s.phase !== 'intro') return false;
-        return this.go({ ...s, phase: 'brief' }, ev);
+        const progress = { ...s.progress, storySeen: true };
+        if (s.storyOnly) {
+          const ok = this.go({ ...s, phase: 'title', storyOnly: false, progress }, ev);
+          this.persist();
+          return ok;
+        }
+        // first run: the story, then practice, then the mission card
+        const ok = this.go({ ...s, phase: s.progress.practiceDone ? 'brief' : 'practice', progress }, ev);
+        this.persist();
+        return ok;
+      }
       case 'BRIEF_DONE':
         if (s.phase !== 'brief') return false;
-        return this.go({ ...s, phase: s.progress.practiceDone ? 'survey' : 'practice' }, ev);
+        return this.go({ ...s, phase: 'plan' }, ev);
       case 'PRACTICE_DONE': {
         if (s.phase !== 'practice') return false;
         const progress = { ...s.progress, practiceDone: true };
-        const ok = this.go({ ...s, phase: 'survey', progress }, ev);
+        const ok = this.go({ ...s, phase: 'brief', progress }, ev);
         this.saveCheckpoint('survey');
         return ok;
       }
       case 'READY':
+        // the island survey screen is gone; an old Ready goes straight to the question
         if (s.phase !== 'survey') return false;
         return this.go({ ...s, phase: 'plan' }, ev);
       case 'KEY': {
@@ -335,7 +366,7 @@ export class GameController {
         return this.enterMission(s.missionIndex + 1, 'transition', 'campaign', ev);
       case 'TRANSITION_DONE':
         if (s.phase !== 'transition') return false;
-        return this.go({ ...s, phase: 'survey' }, ev);
+        return this.go({ ...s, phase: 'brief' }, ev);
       case 'FINISH': {
         if (s.phase !== 'success') return false;
         const last = s.missionIndex === this.routes.length - 1;
@@ -358,7 +389,8 @@ export class GameController {
         this.saveClock();
         const canContinue = this.savedCheckpoint !== null && this.savedCheckpoint.phase !== 'recap';
         this.clock.setWanted(false);
-        return this.go({ ...s, phase: 'title', paused: false, canContinue }, ev);
+        const continueMission = canContinue ? (this.savedCheckpoint as Checkpoint).missionIndex : null;
+        return this.go({ ...s, phase: 'title', paused: false, canContinue, continueMission, storyOnly: false }, ev);
       }
       case 'PAUSE':
         if (s.paused || ['boot', 'title'].includes(s.phase)) return false;
@@ -368,7 +400,8 @@ export class GameController {
         return this.commit({ ...s, paused: false }, ev);
       case 'RESTART_MISSION': {
         if (['boot', 'title', 'recap', 'finale', 'intro', 'brief', 'practice'].includes(s.phase)) return false;
-        return this.freshAttempt(ev, 'survey', s.untimed, false);
+        // a restart skips the mission card and goes straight back to the question
+        return this.freshAttempt(ev, 'plan', s.untimed, false);
       }
       case 'SPEED':
         return this.commit({ ...s, speed: s.speed === 1 ? 2 : 1 }, ev);
@@ -390,8 +423,8 @@ export class GameController {
     const elapsed = this.clock.elapsed();
     if (shot.outcome === 'ok') {
       // Pre-shot snapshot: a reload mid-flight returns here, so a pickup can never happen twice.
-      this.saveCheckpoint('target', { ...s, elapsedActive: elapsed });
-      return this.go({ ...s, phase: 'flight', shot, elapsedActive: elapsed, joined: null }, ev);
+      this.saveCheckpoint('target', { ...s, elapsedActive: elapsed, started: true });
+      return this.go({ ...s, phase: 'flight', shot, elapsedActive: elapsed, joined: null, started: true }, ev);
     }
     // A short, empty or slack shot is a maths miss. It is decided now and saved at the retry point, so neither a
     // reload nor a reset can erase or duplicate it.
@@ -433,17 +466,19 @@ export class GameController {
 
   private startCampaign(ev: GameEvent, intro: boolean): boolean {
     const progress = { ...this.s.progress, campaignDone: [] };
-    this.s = { ...this.s, progress };
+    this.s = { ...this.s, progress, storyOnly: false };
     this.savedCheckpoint = null;
-    return this.enterMission(0, intro ? 'intro' : 'transition', 'campaign', ev);
+    // The story plays the first time only; practice the first time only; then the mission card.
+    const first: Phase = !intro ? 'transition' : !progress.storySeen ? 'intro' : !progress.practiceDone ? 'practice' : 'brief';
+    return this.enterMission(0, first, 'campaign', ev);
   }
 
   private enterMission(index: number, phase: Phase, mode: 'campaign' | 'replay', ev: GameEvent): boolean {
     this.clock.reset();
-    this.warned = { rising: -1, pulse: -1 };
+    this.warned = { rising: false, pulse: false };
     const s = this.s;
     const ok = this.go({
-      ...s, missionIndex: index, missionId: this.routes[index].id, attemptId: s.attemptId + 1, phase, edgeIndex: 0, entered: '', loaded: 0,
+      ...s, started: false, missionIndex: index, missionId: this.routes[index].id, attemptId: s.attemptId + 1, phase, edgeIndex: 0, entered: '', loaded: 0,
       remaining: 0, collectedIds: [], elapsedActive: 0, misses: 0, revealedEdges: [], shot: null, failure: null, lastEntry: null,
       untimed: false, paused: false, mode, joined: null, earned: 0, canContinue: false,
     }, ev);
@@ -454,10 +489,10 @@ export class GameController {
   /** Fresh time and people for this mission; learning history (misses) and prior missions are kept. */
   private freshAttempt(ev: GameEvent, phase: 'plan' | 'survey', untimed: boolean, keepLast = true): boolean {
     this.clock.reset();
-    this.warned = { rising: -1, pulse: -1 };
+    this.warned = { rising: false, pulse: false };
     const s = this.s;
     const ok = this.go({
-      ...s, attemptId: s.attemptId + 1, phase, edgeIndex: 0, entered: '', loaded: 0, remaining: 0, collectedIds: [], elapsedActive: 0,
+      ...s, started: false, attemptId: s.attemptId + 1, phase, edgeIndex: 0, entered: '', loaded: 0, remaining: 0, collectedIds: [], elapsedActive: 0,
       revealedEdges: [], shot: null, failure: keepLast ? s.failure : null, untimed, paused: false, joined: null,
     }, ev);
     this.saveCheckpoint(phase);
@@ -469,7 +504,7 @@ export class GameController {
     if (!c || c.phase === 'recap') return false;
     const route = this.routes[c.missionIndex];
     this.clock.set(c.elapsedActive);
-    this.warned = { rising: -1, pulse: -1 };
+    this.warned = { rising: false, pulse: false };
     let failure: Failure | null = null;
     if (c.phase === 'retry' && c.failKind) {
       const maths = c.failKind === 'short' || c.failKind === 'empty' || c.failKind === 'slack';
@@ -479,14 +514,17 @@ export class GameController {
         name: c.failKind === 'tideIsland' ? (c.failName ?? urgentFor(route, c.collectedIds).name) : null,
       };
     }
-    // A first run left before practice was finished picks practice up again (it then leads to the survey).
-    const phase = c.phase === 'survey' && c.mode === 'campaign' && c.missionIndex === 0 && !this.s.progress.practiceDone ? 'practice' : c.phase;
+    // A mission-start checkpoint opens on the mission card (or practice, if a first run left before finishing it).
+    const phase: Phase = c.phase === 'survey'
+      ? (c.mode === 'campaign' && c.missionIndex === 0 && !this.s.progress.practiceDone ? 'practice' : 'brief')
+      : c.phase;
     return this.go({
       ...this.s, missionIndex: c.missionIndex, missionId: route.id, mode: c.mode, attemptId: c.attemptId + 1, phase,
       edgeIndex: c.edgeIndex, entered: c.entered, loaded: c.loaded, remaining: c.remaining, collectedIds: c.collectedIds.slice(),
       elapsedActive: c.elapsedActive, misses: c.misses, revealedEdges: c.revealedEdges.slice(), untimed: c.untimed,
       lastEntry: c.lastEntry, failure, shot: null, joined: null, paused: true, canContinue: false,
       earned: c.phase === 'success' ? starsFor(c.misses) : 0,
+      started: c.phase === 'target' && (c.elapsedActive > 0 || c.edgeIndex > 0), storyOnly: false,
     }, ev);
   }
 
@@ -494,7 +532,7 @@ export class GameController {
   /** Phase change: new transition token, clock re-evaluated. */
   private go(next: GameState, ev: GameEvent | { type: 'TICK' }): boolean {
     next = { ...next, token: this.s.token + 1 };
-    if (TIMED_PHASES.includes(next.phase) && next.phase !== this.s.phase) this.clock.hold('settle', true);
+    if (SETTLE_PHASES.includes(next.phase) && next.phase !== this.s.phase) this.clock.hold('settle', true);
     return this.commit(next, ev);
   }
 
@@ -503,8 +541,8 @@ export class GameController {
     const prev = this.s;
     this.s = next;
     this.clock.hold('paused', next.paused);
-    this.clock.setWanted(TIMED_PHASES.includes(next.phase) && this.timed);
-    if (!TIMED_PHASES.includes(next.phase)) this.clock.hold('settle', false);
+    this.clock.setWanted(this.counting(next));
+    if (!SETTLE_PHASES.includes(next.phase)) this.clock.hold('settle', false);
     if (next.phase !== prev.phase || ev.type !== 'TICK') this.s = { ...this.s, elapsedActive: this.clock.elapsed() };
     for (const fn of this.listeners) fn(this.s, prev, ev);
     return true;
@@ -516,7 +554,7 @@ export class GameController {
    */
   saveClock(): void {
     const c = this.savedCheckpoint;
-    if (!c || c.missionIndex !== this.s.missionIndex || !['survey', 'plan', 'target'].includes(c.phase)) return;
+    if (!c || c.missionIndex !== this.s.missionIndex || c.phase !== 'target') return;
     const elapsed = this.clock.elapsed();
     if (!(elapsed > c.elapsedActive)) return;
     this.savedCheckpoint = { ...c, elapsedActive: elapsed };

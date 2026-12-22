@@ -20,14 +20,13 @@ function make(store = memoryStore(), time = new FakeTime()) {
   return { c: new GameController({ routes, teaching, store, now: time.now }), store, time };
 }
 
-/** Title → planning panel of Palm Ridge, practice done, panel settled. */
+/** Title → story → practice → mission card → planning panel of Palm Ridge, panel settled. */
 function toPlan(c: GameController) {
   c.dispatch({ type: 'BOOTED' });
   c.dispatch({ type: 'START' });
   c.dispatch({ type: 'INTRO_DONE', token: c.state.token });
-  c.dispatch({ type: 'BRIEF_DONE', token: c.state.token });
   c.dispatch({ type: 'PRACTICE_DONE' });
-  c.dispatch({ type: 'READY' });
+  c.dispatch({ type: 'BRIEF_DONE', token: c.state.token });
   c.settled();
 }
 
@@ -53,12 +52,15 @@ describe('logic review regressions', () => {
   it('Home then Continue keeps the tide where it was (no clock reset exploit)', () => {
     const { c, time } = make();
     toPlan(c);
+    load(c, 54);
+    leg(c); // the first Fire starts the mission clock
     time.advance(85);
     c.tick();
-    expect(c.state.elapsedActive).toBeCloseTo(85, 3);
+    const before = c.state.elapsedActive;
+    expect(before).toBeGreaterThanOrEqual(85 - 1e-3);
     c.dispatch({ type: 'HOME' });
     c.dispatch({ type: 'CONTINUE' });
-    expect(c.state.elapsedActive).toBeCloseTo(85, 3);
+    expect(c.state.elapsedActive).toBeCloseTo(before, 3);
   });
 
   it('a reload keeps the time spent after the last landing', () => {
@@ -101,8 +103,11 @@ describe('logic review regressions', () => {
   it('Try again after untimed practice gives fresh timed play', () => {
     const { c, time } = make();
     toPlan(c);
+    load(c, 54);
+    leg(c);
     time.advance(200);
     c.tick();
+    expect(c.state.phase).toBe('tideFail');
     c.dispatch({ type: 'TIDE_DONE', token: c.state.token });
     expect(c.state.phase).toBe('retry');
     c.dispatch({ type: 'RETRY_UNTIMED' });
@@ -126,7 +131,7 @@ describe('logic review regressions', () => {
     expect(c.state.phase).toBe('practice');
     c.dispatch({ type: 'RESUME' });
     c.dispatch({ type: 'PRACTICE_DONE' });
-    expect(c.state.phase).toBe('survey');
+    expect(c.state.phase).toBe('brief');
   });
 
   it('the keypad waits for the planning panel to settle', () => {
@@ -134,9 +139,9 @@ describe('logic review regressions', () => {
     c.dispatch({ type: 'BOOTED' });
     c.dispatch({ type: 'START' });
     c.dispatch({ type: 'INTRO_DONE', token: c.state.token });
-    c.dispatch({ type: 'BRIEF_DONE', token: c.state.token });
     c.dispatch({ type: 'PRACTICE_DONE' });
-    c.dispatch({ type: 'READY' });
+    c.dispatch({ type: 'BRIEF_DONE', token: c.state.token });
+    expect(c.state.phase).toBe('plan');
     c.dispatch({ type: 'KEY', digit: 5 });
     expect(c.state.entered).toBe('');
     c.settled();
@@ -144,9 +149,43 @@ describe('logic review regressions', () => {
     expect(c.state.entered).toBe('5');
   });
 
-  it('a replay does not announce "next drop"', () => {
-    expect(transitionCues(1, 's17KiteLine', true).map((x) => x.key)).toEqual(['s17KiteLine']);
+  it('a replay does not announce "next drop", and no lesson line gives the thinking away before the question', () => {
+    expect(transitionCues(1, 's17KiteLine', true)).toEqual([]);
     expect(transitionCues(0, null, true)).toEqual([]);
-    expect(transitionCues(1, 's17KiteLine').map((x) => x.key)).toEqual(['voNextKite', 's17KiteLine']);
+    expect(transitionCues(1, 's17KiteLine').map((x) => x.key)).toEqual(['voNextKite']);
+  });
+
+  it('the opening story plays once; Watch story replays it and returns home', () => {
+    const store = memoryStore();
+    const { c } = make(store);
+    toPlan(c);
+    expect(c.state.progress.storySeen).toBe(true);
+    c.dispatch({ type: 'HOME' });
+    c.dispatch({ type: 'START' });
+    // a new game after the story was seen goes straight to the mission card (practice is done too)
+    expect(c.state.phase).toBe('brief');
+    c.dispatch({ type: 'HOME' });
+    expect(c.dispatch({ type: 'WATCH_STORY' })).toBe(true);
+    expect(c.state.phase).toBe('intro');
+    c.dispatch({ type: 'INTRO_DONE', token: c.state.token });
+    expect(c.state.phase).toBe('title');
+  });
+
+  it('the mission clock waits for the first Fire and never runs on the planning screen', () => {
+    const { c, time } = make();
+    toPlan(c);
+    time.advance(1000);
+    c.tick();
+    expect(c.state.phase).toBe('plan');
+    expect(c.clock.elapsed()).toBeCloseTo(0, 3);
+    load(c, 54);
+    time.advance(30);
+    c.tick();
+    expect(c.state.phase).toBe('target');
+    expect(c.clock.elapsed()).toBeCloseTo(0, 3);
+    leg(c);
+    time.advance(5);
+    c.tick();
+    expect(c.clock.elapsed()).toBeCloseTo(5, 3);
   });
 });

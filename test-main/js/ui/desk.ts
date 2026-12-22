@@ -1,4 +1,4 @@
-// The desk: top bar + chart + side panel, shared by S06 (brief), S08 survey, S09 planning, S14 failure, S15 retry,
+// The desk: top bar + chart + side panel, shared by S09 planning (Load rope), S14 failure, S15 retry,
 // S16 success, chart inspection during S10, and every leg in map view. The chart stays put while the panel changes.
 
 import type { Failure, GameEvent, GameState } from '../game/controller';
@@ -10,7 +10,7 @@ import { clear, h, icon, onAction, s, Scope, setText } from './dom';
 import { enter, gsap, isReduced, slideIn } from './motion';
 import { drawRope } from './rope';
 
-export type DeskMode = 'survey' | 'plan' | 'fail' | 'retry' | 'success' | 'inspect' | 'map' | 'brief';
+export type DeskMode = 'plan' | 'fail' | 'retry' | 'success' | 'inspect' | 'map';
 
 export interface DeskActions {
   dispatch(ev: GameEvent): void;
@@ -74,7 +74,7 @@ export class Desk {
   private speedBtn: HTMLButtonElement | null = null;
   private route: Route | null = null;
   private teaching: Teaching | null = null;
-  private index = 0;
+  private revealTl: gsap.core.Timeline | null = null;
 
   constructor(parent: HTMLElement, private actions: DeskActions) {
     this.badge = h('span', { class: 'badge num' });
@@ -97,6 +97,8 @@ export class Desk {
     this.el = h('div', { class: 'desk', hidden: true }, top, h('div', { class: 'desk__body' }, slot, this.side));
     parent.appendChild(this.el);
     this.chart = new Chart(host);
+    // a tap during the planning entry finishes it at once
+    this.scope.on(this.el, 'pointerdown', () => { if (this.revealing) this.finishReveal(); }, { capture: true });
   }
 
   private legend(): HTMLElement {
@@ -116,7 +118,6 @@ export class Desk {
   setMission(route: Route, teaching: Teaching, index: number): void {
     this.route = route;
     this.teaching = teaching;
-    this.index = index;
     setText(this.badge, pad2(index + 1));
     setText(this.name, route.name);
     this.chart.setRoute(route);
@@ -170,8 +171,24 @@ export class Desk {
     setText(this.headSub, subKey ? T(subKey) : '');
   }
 
-  /** Rebuild the side panel for a mode. */
-  setMode(mode: DeskMode, st: Readonly<GameState>): void {
+  /** True while the planning entry is still drawing the chart (a tap or key finishes it at once). */
+  get revealing(): boolean {
+    return !!this.revealTl && this.revealTl.isActive();
+  }
+
+  /** Jump the planning entry to its end: the full chart, the question and the keypad. */
+  finishReveal(): void {
+    const tl = this.revealTl;
+    if (!tl) return;
+    this.revealTl = null;
+    tl.progress(1);
+  }
+
+  /**
+   * Rebuild the side panel for a mode. With reveal (planning, first arrival from the mission card) the chart
+   * draws itself over the islands first; the question and the keypad follow once the lengths are up.
+   */
+  setMode(mode: DeskMode, st: Readonly<GameState>, reveal = false): void {
     const r = this.route as Route, t = this.teaching as Teaching;
     this.panelScope.dispose();
     this.mode = mode;
@@ -179,16 +196,8 @@ export class Desk {
     this.entryEl = this.loadBtn = this.fireBtn = this.mapRope = this.mapTarget = this.mapEq = this.mapSafe = this.speedBtn = null;
     let card: HTMLElement;
     switch (mode) {
-      case 'brief':
-        this.head('legendRoute', null);
-        card = h('div', { class: 'card' }, h('p', { class: 'kicker', text: T('missionNo', { n: this.index + 1 }) }), h('p', { class: 'h2', text: r.name }), h('p', { class: 'body', text: T('briefRelay') }));
-        break;
-      case 'survey':
-        this.head('surveyTitle', t.surveyKey);
-        card = this.surveyCard(r);
-        break;
       case 'plan':
-        this.head('planQuestion', t.goalKey);
+        this.head('planQuestion', null);
         card = this.planCard(st);
         break;
       case 'fail':
@@ -204,17 +213,36 @@ export class Desk {
         card = this.successCard(r, t, st);
         break;
       case 'inspect':
-        this.head('planQuestion', t.goalKey);
+        this.head('planQuestion', null);
         card = this.inspectCard(r, st);
         break;
       case 'map':
-        this.head('planQuestion', t.goalKey);
+        this.head('planQuestion', null);
         card = this.mapCard(r, st);
         break;
     }
     this.side.appendChild(card);
-    const tw = slideIn(card, { onComplete: () => { if (mode === 'plan') this.actions.settled(); } });
-    this.panelScope.add(() => tw.kill());
+    this.revealTl?.kill();
+    this.revealTl = null;
+    const settled = () => { if (mode === 'plan') this.actions.settled(); };
+    if (reveal && !isReduced()) {
+      // islands from above -> the line joins them corner by corner -> a clean chart -> lengths -> question + keypad
+      const tl = gsap.timeline({ onComplete: () => { if (this.revealTl === tl) this.revealTl = null; } });
+      const chartTl = this.chart.reveal();
+      const slot = this.el.querySelector('.chart-slot') as HTMLElement;
+      const at = chartTl.duration();
+      tl.add(chartTl, 0);
+      tl.fromTo(slot, { '--slot-a': 0 }, { '--slot-a': 1, duration: 0.6, ease: 'power1.inOut' }, Math.max(0, at - 0.95));
+      tl.fromTo([this.headQ, this.el.querySelector('.legend')], { opacity: 0, y: -8 }, { opacity: 1, y: 0, duration: 0.35, ease: 'power3.out', clearProps: 'transform' }, at - 0.1);
+      tl.fromTo(this.side, { opacity: 0 }, { opacity: 1, duration: 0.25 }, at - 0.1);
+      tl.add(slideIn(card, { onComplete: settled }), at);
+      this.revealTl = tl;
+      this.panelScope.add(() => { if (this.revealTl === tl) { this.revealTl = null; tl.progress(1); } });
+    } else {
+      gsap.set(this.el.querySelector('.chart-slot'), { '--slot-a': 1 });
+      const tw = slideIn(card, { onComplete: settled });
+      this.panelScope.add(() => tw.kill());
+    }
     // a miss lands with a comic shake of the card (transform only)
     if (mode === 'fail' && !isReduced()) {
       const shake = gsap.to(card, { keyframes: { x: [0, -12, 10, -7, 5, -2, 0] }, duration: 0.5, ease: 'power2.out', delay: 0.15 });
@@ -229,18 +257,6 @@ export class Desk {
     const b = h('button', { class: `btn ${cls}`, type: 'button', 'data-testid': testid, 'data-autofocus': autofocus || null }, T(key));
     onAction(this.panelScope, b, fn);
     return b;
-  }
-
-  private surveyCard(r: Route): HTMLElement {
-    const list = h('ul', { class: 'windows' });
-    for (const p of r.pickups) {
-      list.appendChild(h('li', { class: p.pickup === 0 ? 'is-first' : '' },
-        h('span', { class: 'dot num', text: String((p.pickup as number) + 1) }), h('span', { text: p.name as string }), h('b', { class: 'num', text: formatClock(p.deadline as number) })));
-    }
-    list.appendChild(h('li', {}, h('span', { class: 'flag' }, icon('flag')), h('span', { text: T('surveyBaseRow') }), h('b', { class: 'num', text: formatClock(r.baseCutoff) })));
-    return h('div', { class: 'card' },
-      h('p', { class: 'kicker', text: T('surveyWindows') }), list, h('span', { class: 'side__grow' }),
-      this.btn('btnReady', 'btn--primary btn--big', 'ready', () => this.actions.dispatch({ type: 'READY' }), true));
   }
 
   private planCard(st: Readonly<GameState>): HTMLElement {

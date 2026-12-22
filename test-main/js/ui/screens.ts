@@ -1,10 +1,11 @@
-// Title (S02), practice (S07), recap (S20), pause and settings (S21), confirmations, toasts and the Skip button.
+// Title (S02), mission card, practice (S07), recap (S20), pause and settings (S21), confirmations, toasts and Skip.
 
 import type { Route } from '../game/route';
 import type { Settings } from '../game/save';
 import { totalRescued, totalStars, type BestTable } from '../game/scoring';
 import { relationWorking, sumText, type Teaching } from '../game/teaching';
 import { Chart } from './chart';
+import { crewFace } from './faces';
 import { starRow } from './desk';
 import { clear, h, icon, onAction, s, Scope } from './dom';
 import { drawRope } from './rope';
@@ -14,47 +15,178 @@ import { countTo, drawPath, EASE, enter, fadeIn, gsap, isReduced, popIn, pulse, 
 export interface TitleActions {
   start(): void;
   continue(): void;
+  newGame(): void;
   settings(): void;
+  sound(): void;
 }
+
+export interface TitleInfo {
+  canContinue: boolean;
+  /** The mission a returning player continues (0-based), when there is one. */
+  mission: number | null;
+  stars: number;
+  of: number;
+  sound: boolean;
+  notice: string | null;
+}
+
+const IDLE_PULSE_MS = 4000;
 
 export class TitleScreen {
   readonly el: HTMLElement;
   private scope = new Scope();
-  private cont: HTMLButtonElement;
+  private primary: HTMLButtonElement;
+  private newBtn: HTMLButtonElement;
+  private stars: HTMLElement;
   private notice: HTMLElement;
+  private soundBtn: HTMLButtonElement;
+  private returning = false;
+  private idleTimer = 0;
+  private fade: gsap.core.Tween | null = null;
 
-  constructor(parent: HTMLElement, actions: TitleActions) {
-    const start = h('button', { class: 'btn btn--primary btn--big', type: 'button', 'data-testid': 'start' }, T('btnStart'), icon('arrow', 'icon arrow'));
-    this.cont = h('button', { class: 'btn btn--outline btn--big', type: 'button', 'data-testid': 'continue' }, T('btnContinue'));
-    const settings = h('button', { class: 'btn btn--dark title-screen__settings', type: 'button', 'data-testid': 'settings' }, T('btnSettings'));
-    onAction(this.scope, start, () => actions.start());
-    onAction(this.scope, this.cont, () => actions.continue());
-    onAction(this.scope, settings, () => actions.settings());
+  constructor(parent: HTMLElement, private actions: TitleActions) {
+    this.primary = h('button', { class: 'btn btn--primary btn--hero', type: 'button', 'data-testid': 'start' });
+    this.newBtn = h('button', { class: 'btn btn--outline title__new', type: 'button', 'data-testid': 'new-game' }, T('btnNewGame'));
+    onAction(this.scope, this.primary, () => (this.returning ? this.actions.continue() : this.actions.start()));
+    onAction(this.scope, this.newBtn, () => this.actions.newGame());
+    this.soundBtn = h('button', { class: 'icon-btn title__icon', type: 'button', 'data-testid': 'sound' });
+    const settings = h('button', { class: 'icon-btn title__icon', type: 'button', 'aria-label': T('btnSettings'), 'data-testid': 'settings' }, icon('gear'));
+    onAction(this.scope, this.soundBtn, () => this.actions.sound());
+    onAction(this.scope, settings, () => this.actions.settings());
+    this.stars = h('p', { class: 'title__stars num', 'data-testid': 'title-stars' });
     this.notice = h('p', { class: 'notice', role: 'status', hidden: true });
+    // The logo: a soft lamp beam sweeps behind "Light"; nothing else competes with the scene.
+    const [l1a, l1b] = T('gameTitleLine1').split(' ');
+    const logo = h('h1', { class: 'logo', id: 'title-h' },
+      h('span', { class: 'logo__row' }, h('span', { text: l1a ?? '' }), ' ', h('span', { class: 'logo__light' }, h('i', { class: 'logo__beam', 'aria-hidden': 'true' }), h('span', { class: 'logo__word', text: l1b ?? '' }))),
+      h('span', { class: 'logo__row logo__row--b', text: T('gameTitleLine2') }));
     this.el = h('section', { class: 'title-screen', hidden: true, 'aria-labelledby': 'title-h' },
-      settings,
-      h('h1', { class: 'wordmark', id: 'title-h' }, h('span', { text: T('gameTitleLine1') }), h('span', { text: T('gameTitleLine2') })),
-      this.notice,
-      h('div', { class: 'title-screen__actions' }, start, this.cont));
+      h('div', { class: 'title__tools' }, this.soundBtn, settings),
+      h('div', { class: 'title__copy' },
+        logo,
+        h('p', { class: 'title__tagline', text: T('titleTagline') }),
+        this.notice,
+        h('div', { class: 'title-screen__actions' }, this.primary, this.newBtn),
+        this.stars));
     parent.appendChild(this.el);
+    // Any input restarts the idle countdown; after 4 s of nothing the main button starts to pulse.
+    for (const ev of ['pointermove', 'pointerdown', 'keydown']) this.scope.on(window, ev, () => this.poke());
   }
 
-  show(canContinue: boolean, notice: string | null): void {
+  show(info: TitleInfo): void {
+    this.fade?.kill();
+    this.fade = null;
     this.el.hidden = false;
-    this.cont.hidden = !canContinue;
-    this.notice.hidden = !notice;
-    this.notice.textContent = notice ?? '';
-    enter(this.el.querySelectorAll('.wordmark, .title-screen__actions .btn, .title-screen__settings'));
-    requestAnimationFrame(() => (this.el.querySelector('[data-testid="start"]') as HTMLElement | null)?.focus({ preventScroll: true }));
+    gsap.set(this.el, { clearProps: 'opacity' });
+    this.returning = info.canContinue && info.mission !== null;
+    clear(this.primary);
+    this.primary.append(this.returning ? T('btnContinueMission', { n: (info.mission as number) + 1 }) : T('btnStart'), icon('arrow', 'icon arrow'));
+    this.newBtn.hidden = !this.returning;
+    this.stars.hidden = !this.returning;
+    clear(this.stars);
+    this.stars.append(icon('star'), h('span', { text: T('titleStars', { n: info.stars, of: info.of }) }));
+    this.notice.hidden = !info.notice;
+    this.notice.textContent = info.notice ?? '';
+    this.setSound(info.sound);
+    if (!isReduced()) {
+      const tl = gsap.timeline();
+      tl.fromTo(this.el.querySelectorAll('.logo__row'), { opacity: 0, y: 26 }, { opacity: 1, y: 0, duration: 0.7, ease: EASE.OUT, stagger: 0.12, clearProps: 'transform' }, 0.15);
+      tl.fromTo(this.el.querySelector('.logo__beam'), { opacity: 0, scaleX: 0.2 }, { opacity: 1, scaleX: 1, duration: 1.1, ease: 'power2.out', clearProps: 'transform,opacity' }, 0.55);
+      tl.fromTo(this.el.querySelectorAll('.title__tagline, .title-screen__actions > :not([hidden]), .title__stars:not([hidden]), .title__tools'), { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.45, ease: EASE.OUT, stagger: 0.07, clearProps: 'transform' }, 0.6);
+    }
+    this.poke();
+    requestAnimationFrame(() => this.primary.focus({ preventScroll: true }));
   }
 
+  setSound(on: boolean): void {
+    clear(this.soundBtn);
+    this.soundBtn.append(icon(on ? 'soundOn' : 'soundOff'));
+    this.soundBtn.setAttribute('aria-label', on ? T('soundOn') : T('soundOff'));
+    this.soundBtn.setAttribute('aria-pressed', String(on));
+  }
+
+  private poke(): void {
+    this.primary.classList.remove('is-idle');
+    clearTimeout(this.idleTimer);
+    if (this.el.hidden) return;
+    this.idleTimer = window.setTimeout(() => { if (!this.el.hidden) this.primary.classList.add('is-idle'); }, IDLE_PULSE_MS);
+  }
+
+  /** The copy lifts away while the camera moves on into the story (no cut). */
   hide(): void {
-    this.el.hidden = true;
+    clearTimeout(this.idleTimer);
+    if (this.el.hidden || this.fade) return;
+    if (isReduced()) { this.el.hidden = true; return; }
+    this.el.style.pointerEvents = 'none';
+    this.fade = gsap.to(this.el, { opacity: 0, duration: 0.45, ease: EASE.IN, onComplete: () => { this.el.hidden = true; this.el.style.pointerEvents = ''; this.fade = null; } });
   }
 
   dispose(): void {
+    clearTimeout(this.idleTimer);
+    this.fade?.kill();
     this.scope.dispose();
     this.el.remove();
+  }
+}
+
+// ------------------------------------------------------------------ mission card (replaces the brief)
+export interface MissionCardOptions {
+  index: number;
+  name: string;
+  lineKey: string;
+  divers: string[];
+  /** A tap (or Enter) anywhere moves on. */
+  onTap(): void;
+}
+
+/**
+ * "Mission N", its name, one line and the five divers waiting. The divers' faces light one after another, as a light
+ * comes on over each diver's island in the world behind. No caption box: the card's line is what the voice says.
+ */
+export class MissionCard {
+  readonly el: HTMLElement;
+  private scope = new Scope();
+  private bar: HTMLElement;
+  private tl: gsap.core.Timeline | null = null;
+  private gone = false;
+
+  constructor(parent: HTMLElement, o: MissionCardOptions) {
+    this.bar = h('i', { class: 'mcard__bar' });
+    const faces = h('ul', { class: 'mcard__faces' }, ...o.divers.map((id) => h('li', { class: 'mcard__diver' }, crewFace(id, 60), h('span', { class: 'mcard__name', text: id }))));
+    const card = h('div', { class: 'mcard__card' },
+      h('p', { class: 'mcard__kicker', text: T('missionNo', { n: o.index + 1 }) }),
+      h('h1', { class: 'mcard__name-h', id: 'mcard-h', text: o.name }),
+      h('p', { class: 'mcard__line', text: T(o.lineKey) }),
+      faces,
+      h('span', { class: 'mcard__track', 'aria-hidden': 'true' }, this.bar));
+    this.el = h('section', { class: 'mcard', 'aria-labelledby': 'mcard-h', 'data-testid': 'mission-card', tabindex: -1, 'aria-label': T('cardTap') }, card);
+    parent.appendChild(this.el);
+    this.scope.on(this.el, 'pointerdown', (e) => { e.preventDefault(); o.onTap(); });
+    if (!isReduced()) {
+      const tl = gsap.timeline();
+      tl.fromTo(card, { opacity: 0, y: 30, scale: 0.96 }, { opacity: 1, y: 0, scale: 1, duration: 0.55, ease: 'back.out(1.4)', clearProps: 'transform' }, 0);
+      tl.fromTo(card.querySelectorAll('.mcard__kicker, .mcard__name-h, .mcard__line'), { opacity: 0, y: 12 }, { opacity: 1, y: 0, duration: 0.4, ease: EASE.OUT, stagger: 0.09, clearProps: 'transform' }, 0.15);
+      tl.fromTo(faces.children, { opacity: 0.25, scale: 0.7 }, { opacity: 1, scale: 1, duration: 0.4, ease: 'back.out(2.2)', stagger: 0.32, clearProps: 'transform' }, 0.55);
+      tl.add(() => undefined, 0.55);
+      this.tl = tl;
+    }
+    faces.querySelectorAll('.mcard__diver').forEach((li, k) => window.setTimeout(() => li.classList.add('is-lit'), isReduced() ? 0 : 550 + k * 320));
+  }
+
+  /** 0..1 of the card's time on screen. */
+  setProgress(f: number): void {
+    this.bar.style.transform = `scaleX(${Math.min(1, Math.max(0, f)).toFixed(3)})`;
+  }
+
+  dispose(): void {
+    if (this.gone) return;
+    this.gone = true;
+    this.tl?.kill();
+    this.scope.dispose();
+    const el = this.el;
+    if (isReduced()) { el.remove(); return; }
+    el.style.pointerEvents = 'none';
+    gsap.to(el, { opacity: 0, y: -16, duration: 0.3, ease: EASE.IN, onComplete: () => el.remove() });
   }
 }
 
@@ -158,12 +290,14 @@ export class Dialogs {
     this.mount('pause', card);
   }
 
-  showSettings(settings: Settings, a: { close(): void; change(p: Partial<Settings>): void }): void {
+  showSettings(settings: Settings, a: { close(): void; change(p: Partial<Settings>): void; watchStory?: () => void }): void {
     this.begin();
     const card = h('div', { class: 'card dialog', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'set-h', 'data-testid': 'settings-dialog' },
       h('h2', { class: 'h1', id: 'set-h', text: T('settingsTitle') }),
       ...this.settingRows(settings, a.change),
-      h('div', { class: 'actions' }, this.button('btnClose', 'btn--primary', 'close-settings', a.close, true)));
+      h('div', { class: 'actions' },
+        a.watchStory ? this.button('btnWatchStory', 'btn--outline', 'watch-story', a.watchStory) : null,
+        this.button('btnClose', 'btn--primary', 'close-settings', a.close, true)));
     this.mount('settings', card);
   }
 
@@ -214,40 +348,66 @@ export class SkipButton {
 }
 
 // ------------------------------------------------------------------ practice (S07)
-// Motion design: the chart assembles in reading order (outline, lengths, inside guide, Base), the outside breathes
-// until it is tapped, each edge is traced at one constant speed (so a 4 visibly takes twice as long as a 2) while its
-// length pulses and joins the sum, and every step change cross-fades the side panel with a short stagger. Under
-// reduced motion every tween has zero duration and the idle loops never start: same states, no movement.
-const TRACE_SPEED = 8; // chart units per second while tracing
-const PRACTICE_ROPE = 0.095; // rope thickness in practice-chart units (about 8.5 px on a full-HD screen)
+// One small route, five steps: tap the four sides the rope follows (each lights with a click) -> "How much rope do
+// you need?" on a keypad -> Load (the rope winds into the launcher) -> Fire (the rope runs all the way round, the
+// way the player traced it, back to Base) -> "You're ready!". One corner is a relay, so the relay rule is met here
+// first. The sum is never shown before the answer; mistakes get a picture of what that rope would do, then the
+// sum with a "?", then the total. The step's instruction line is also its voice line (no caption box).
+// Under reduced motion every tween has zero duration and no idle loop starts: same states, no movement.
+const PRACTICE_ROPE = 0.095; // rope thickness in practice-chart units
+const PR_TOTAL = 12;
+const IDLE_BLINK_MS = 4500;
 let practiceSeq = 0;
+
+type PStep = 'tap' | 'answer' | 'load' | 'fire' | 'ready' | 'done';
+interface Launcher { el: HTMLElement; spool: SVGGElement; wraps: SVGCircleElement[]; num: HTMLElement }
 
 export class Practice {
   readonly el: HTMLElement;
   private scope = new Scope();
+  private stepScope = new Scope();
   private svg: SVGSVGElement;
   private side: HTMLElement;
   private card: HTMLElement;
-  private entered = '';
-  private step: 'tap' | 'load' | 'fire' | 'done' = 'tap';
+  private step: PStep = 'tap';
   private tweens: gsap.core.Animation[] = [];
-  private onRider: ((u: number) => void) | null = null;
   private labels: SVGTextElement[] = [];
-  private outline!: SVGPolygonElement;
+  private sideLines: SVGLineElement[] = [];
+  private hits: SVGLineElement[] = [];
+  private guide!: SVGGElement;
   private rope!: SVGGElement;
-  private ropeReveal!: SVGPolygonElement;
-  private hint: SVGPolygonElement | null = null;
+  private ropeReveal!: SVGPolylineElement;
+  private tapped: number[] = [];
+  /** +1: Base -> corner 1 -> ... (the order of the corners below); -1: the other way round. */
+  private dir: 1 | -1 = 1;
+  private entered = '';
+  private entry: HTMLElement | null = null;
+  private note: HTMLElement | null = null;
+  private help: HTMLElement | null = null;
+  private counter: HTMLElement | null = null;
+  private mistakes = 0;
+  private idle = 0;
   private leaving = false;
 
-  constructor(parent: HTMLElement, private finish: () => void, private sfx: (name: string) => void, private say: (key: string, interrupt: boolean) => void = () => undefined) {
-    this.svg = s('svg', { viewBox: '-1.2 -1.4 6.4 4.6', 'aria-hidden': 'true' });
-    this.side = h('div', { class: 'practice__copy' });
-    const skip = h('button', { class: 'btn btn--ghost', type: 'button', 'data-testid': 'skip-practice' }, T('btnSkipPractice'));
+  // A 4 by 2 rectangle, y down in this little SVG. Base bottom-left; diver 1 bottom-right; a relay top-right (a
+  // corner with no diver); diver 2 top-left. Side i runs from corner i to corner i + 1.
+  private readonly corners: [number, number][] = [[0, 2], [4, 2], [4, 0], [0, 0]];
+  private readonly lens = [4, 2, 4, 2];
+
+  constructor(parent: HTMLElement, private finish: () => void, private sfx: (name: string) => void, private say: (key: string) => void = () => undefined) {
+    this.svg = s('svg', { viewBox: '-1.3 -1.2 6.6 4.5', class: 'pr-svg' });
+    this.side = h('div', { class: 'practice__copy', 'aria-live': 'polite' });
+    const skip = h('button', { class: 'btn btn--ghost practice__skip', type: 'button', 'data-testid': 'skip-practice' }, T('btnSkipPractice'));
     onAction(this.scope, skip, () => this.done());
+    const legendItem = (glyph: SVGElement, key: string) => h('span', { class: 'legend__item' }, s('svg', { viewBox: '-14 -14 28 28', 'aria-hidden': 'true' }, glyph), h('span', { text: T(key) }));
+    const legend = h('div', { class: 'legend practice__legend', 'aria-hidden': 'true' },
+      legendItem(s('rect', { x: -12, y: -12, width: 24, height: 24, rx: 6, fill: '#FFBF47' }), 'legendBase'),
+      legendItem(s('circle', { r: 11, fill: '#F7FBF7', stroke: '#09283A', 'stroke-width': 2 }), 'legendDiver'),
+      legendItem(s('rect', { x: -7, y: -7, width: 14, height: 14, fill: '#09283A', stroke: '#72E1CF', 'stroke-width': 2.5, transform: 'rotate(45)' }), 'legendRelay'));
     this.card = h('div', { class: 'card practice__card' },
-      h('div', { class: 'practice__chart' }, h('p', { class: 'kicker', id: 'pr-h', text: T('practiceTitle') }), this.svg),
-      h('div', { class: 'practice__side' }, this.side, h('span', { class: 'side__grow' }), skip));
-    this.el = h('section', { class: 'practice', 'aria-labelledby': 'pr-h', 'data-testid': 'practice' }, this.card);
+      h('div', { class: 'practice__chart' }, h('p', { class: 'kicker', id: 'pr-h', text: T('practiceTitle') }), this.svg, legend),
+      h('div', { class: 'practice__side' }, this.side));
+    this.el = h('section', { class: 'practice', 'aria-labelledby': 'pr-h', 'data-testid': 'practice' }, this.card, skip);
     parent.appendChild(this.el);
     this.drawShape();
     this.showTap();
@@ -259,98 +419,91 @@ export class Practice {
     return t;
   }
 
-  // A separate 4 by 2 rectangle, y down in this little SVG; Base at the bottom-left corner.
-  private readonly corners: [number, number][] = [[0, 2], [4, 2], [4, 0], [0, 0]];
-  private readonly lens = [4, 2, 4, 2];
+  private dur(sec: number): number {
+    return isReduced() ? 0 : sec;
+  }
 
+  // ---------------------------------------------------------------- the chart
   private drawShape(): void {
     const c = this.corners;
     const poly = c.map((p) => p.join(',')).join(' ');
-    // The outline keeps only its fill; the route itself is the supplied rope image (js/ui/rope.ts), revealed by a
-    // mask whose stroke is drawn along the same path the white outline used to draw along.
-    this.outline = s('polygon', { class: 'pr-outline', points: poly, fill: 'rgba(9,40,58,0.55)', stroke: 'none' });
-    this.svg.appendChild(this.outline);
+    this.svg.appendChild(s('polygon', { class: 'pr-outline', points: poly }));
+    // the four sides, waiting to be traced: faint until tapped
+    c.forEach((a, i) => {
+      const b = c[(i + 1) % 4];
+      const line = s('line', { class: 'pr-side', x1: a[0], y1: a[1], x2: b[0], y2: b[1] });
+      this.svg.appendChild(line);
+      this.sideLines.push(line);
+    });
+    // the rope (hidden until Fire), revealed by a mask stroke drawn the way the player traced
     const ropeLayer = s('g', { class: 'pr-rope-layer' });
     this.svg.appendChild(ropeLayer);
     this.rope = drawRope(this.svg, ropeLayer, c, PRACTICE_ROPE, true, 'pr-rope');
     const maskId = `pr-rope-mask-${++practiceSeq}`;
-    this.ropeReveal = s('polygon', { points: poly, fill: 'none', stroke: '#fff', 'stroke-width': PRACTICE_ROPE * 3, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' });
+    this.ropeReveal = s('polyline', { points: poly, fill: 'none', stroke: '#fff', 'stroke-width': PRACTICE_ROPE * 3, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' });
     (this.svg.querySelector(':scope > defs') as SVGDefsElement).appendChild(
       s('mask', { id: maskId, maskUnits: 'userSpaceOnUse', x: -2, y: -2, width: 10, height: 8 }, this.ropeReveal));
     this.rope.setAttribute('mask', `url(#${maskId})`);
-    this.svg.appendChild(s('line', { class: 'pr-guide', x1: 2, y1: 0, x2: 2, y2: 2, stroke: '#9fb8bf', 'stroke-width': 0.04, 'stroke-dasharray': '0.14 0.12' }));
-    this.svg.appendChild(s('g', { class: 'pr-guide-chip', transform: 'translate(2 1)' }, s('rect', { x: -0.28, y: -0.22, width: 0.56, height: 0.44, rx: 0.08, fill: 'rgba(80,113,124,0.8)' }),
-      s('text', { 'text-anchor': 'middle', 'dominant-baseline': 'central', style: 'font-size:0.34px;font-weight:700', fill: '#e6f0f2', text: '2' })));
-    const labels: [number, number][] = [[2, 2.45], [4.4, 1], [2, -0.42], [-0.4, 1]];
+    this.rope.style.visibility = 'hidden';
+    // the inside line: dashed, not part of the route (tapping it is the classic mistake)
+    this.guide = s('g', { class: 'pr-guide-g' },
+      s('line', { class: 'pr-guide', x1: 2, y1: 0, x2: 2, y2: 2 }),
+      s('g', { class: 'pr-guide-chip', transform: 'translate(2 1)' }, s('rect', { x: -0.28, y: -0.22, width: 0.56, height: 0.44, rx: 0.08 }),
+        s('text', { 'text-anchor': 'middle', 'dominant-baseline': 'central', text: '2' })));
+    this.svg.appendChild(this.guide);
+    const labels: [number, number][] = [[2, 2.42], [4.42, 1], [2, -0.42], [-0.42, 1]];
     this.labels = labels.map(([x, y], i) => {
-      const t = s('text', { class: 'pr-len', x, y, 'text-anchor': 'middle', 'dominant-baseline': 'central', fill: '#F7FBF7', style: 'font-size:0.38px;font-weight:700', text: String(this.lens[i]) });
+      const t = s('text', { class: 'pr-len', x, y, 'text-anchor': 'middle', 'dominant-baseline': 'central', text: String(this.lens[i]) });
       this.svg.appendChild(t);
       return t;
     });
+    // corners: Base, diver 1, relay, diver 2
+    const diver = (x: number, y: number, n: number) => s('g', { class: 'pr-diver', transform: `translate(${x} ${y})` }, s('circle', { r: 0.2 }), s('text', { 'text-anchor': 'middle', 'dominant-baseline': 'central', text: String(n) }));
+    this.svg.appendChild(diver(4, 2, 1));
+    this.svg.appendChild(s('g', { class: 'pr-relay', transform: 'translate(4 0)' }, s('rect', { x: -0.15, y: -0.15, width: 0.3, height: 0.3, transform: 'rotate(45)' }), s('circle', { r: 0.05 })));
+    this.svg.appendChild(diver(0, 0, 2));
     this.svg.appendChild(s('g', { class: 'pr-base', transform: 'translate(0 2)' }, s('g', { class: 'pr-base__flag' }, s('rect', { x: -0.24, y: -0.24, width: 0.48, height: 0.48, rx: 0.08, fill: '#FFBF47' }), s('path', { d: 'M-0.1 -0.14h0.04v0.28h-0.04z M-0.06 -0.14h0.18l-0.05 0.06 0.05 0.06h-0.18z', fill: '#09283A' }))));
-    // Tap targets for each outside edge (they light up on hover/focus, see .pr-hit in game.css).
-    for (let i = 0; i < 4; i++) {
-      const a = c[i], b = c[(i + 1) % 4];
-      const hit = s('line', { class: 'pr-hit', x1: a[0], y1: a[1], x2: b[0], y2: b[1], stroke: 'transparent', 'stroke-width': 0.5, 'stroke-linecap': 'round', tabindex: 0, role: 'button', 'aria-label': T('edgeName', { n: i + 1 }), 'data-edge': i, 'data-testid': `practice-edge-${i}` });
-      this.svg.appendChild(hit);
-      const go = () => { if (this.step === 'tap') this.traceFrom(i); };
-      this.scope.on(hit, 'click', go);
-      this.scope.on(hit, 'keydown', (e) => { const k = (e as KeyboardEvent).key; if ((k === 'Enter' || k === ' ') && !(e as KeyboardEvent).repeat) { e.preventDefault(); go(); } });
-    }
-    this.svg.setAttribute('aria-hidden', 'false');
+    // tap targets: the four sides and the inside line
+    c.forEach((a, i) => {
+      const b = c[(i + 1) % 4];
+      const hit = s('line', { class: 'pr-hit', x1: a[0], y1: a[1], x2: b[0], y2: b[1], tabindex: 0, role: 'button', 'aria-label': T('edgeName', { n: i + 1 }), 'data-edge': i, 'data-testid': `practice-edge-${i}` });
+      this.hits.push(hit);
+      this.bindTap(hit, () => this.tapSide(i));
+    });
+    const gHit = s('line', { class: 'pr-hit pr-hit--guide', x1: 2, y1: 0.3, x2: 2, y2: 1.7, tabindex: 0, role: 'button', 'aria-label': T('legendGuide'), 'data-testid': 'practice-guide' });
+    this.bindTap(gHit, () => this.tapGuide());
+    this.svg.append(...this.hits, gHit);
   }
 
-  /** Backdrop and card arrive, then the chart assembles in reading order, then the outside starts breathing. */
+  private bindTap(el: SVGElement, go: () => void): void {
+    this.scope.on(el, 'click', go);
+    this.scope.on(el, 'keydown', (e) => { const k = (e as KeyboardEvent).key; if ((k === 'Enter' || k === ' ') && !(e as KeyboardEvent).repeat) { e.preventDefault(); e.stopPropagation(); go(); } });
+  }
+
+  /** Backdrop and card arrive, then the chart assembles in reading order. */
   private intro(): void {
-    const q = (sel: string) => this.svg.querySelector(sel);
+    const q = (sel: string) => this.svg.querySelectorAll(sel);
     const tl = this.track(gsap.timeline());
-    tl.add(fadeIn(this.el, { duration: isReduced() ? 0 : 0.3 }), 0);
-    tl.add(gsap.fromTo(this.card, { opacity: 0, y: 24, scale: 0.97 }, { opacity: 1, y: 0, scale: 1, duration: isReduced() ? 0 : 0.5, ease: EASE.OUT }), 0.05);
-    tl.add(drawPath(this.ropeReveal, { duration: isReduced() ? 0 : 0.7, ease: 'power2.inOut' }), 0.2);
-    tl.add(gsap.fromTo(this.outline, { fillOpacity: 0 }, { fillOpacity: 1, duration: isReduced() ? 0 : 0.6, ease: EASE.OUT }), 0.2);
-    tl.add(popIn(this.labels, { stagger: isReduced() ? 0 : 0.07 }), 0.55);
-    tl.add(fadeIn(q('.pr-guide'), { duration: isReduced() ? 0 : 0.4 }), 0.85);
-    tl.add(popIn(q('.pr-guide-chip')), 0.95);
-    tl.add(gsap.fromTo(q('.pr-base__flag'), { opacity: 0, y: -0.9 }, { opacity: 1, y: 0, duration: isReduced() ? 0 : 0.55, ease: 'bounce.out' }), 1.0);
-    // revealed in full: drop the mask so the rope is plain image-filled shapes from here on
-    tl.add(() => { this.rope.removeAttribute('mask'); this.breathe(); });
+    tl.add(fadeIn(this.el, { duration: this.dur(0.3) }), 0);
+    tl.add(gsap.fromTo(this.card, { opacity: 0, y: 24, scale: 0.97 }, { opacity: 1, y: 0, scale: 1, duration: this.dur(0.5), ease: EASE.OUT, clearProps: 'transform' }), 0.05);
+    tl.add(gsap.fromTo(q('.pr-outline'), { opacity: 0 }, { opacity: 1, duration: this.dur(0.5) }), 0.2);
+    tl.add(gsap.fromTo(q('.pr-side'), { opacity: 0 }, { opacity: 1, duration: this.dur(0.3), stagger: this.dur(0.08) }), 0.3);
+    tl.add(popIn(this.labels, { stagger: this.dur(0.07) }), 0.55);
+    tl.add(fadeIn(this.guide, { duration: this.dur(0.4) }), 0.8);
+    tl.add(popIn(q('.pr-diver, .pr-relay'), { stagger: this.dur(0.1) }), 0.9);
+    tl.add(gsap.fromTo(q('.pr-base__flag'), { opacity: 0, y: -0.9 }, { opacity: 1, y: 0, duration: this.dur(0.55), ease: 'bounce.out' }), 1.0);
   }
 
-  /** A soft amber glow that rises and falls round the outside until the player taps an edge. */
-  private breathe(): void {
-    if (isReduced() || this.step !== 'tap') return;
-    const pts = this.corners.map((p) => p.join(',')).join(' ');
-    this.hint = s('polygon', { class: 'pr-hint', points: pts, fill: 'none', stroke: '#FFBF47', 'stroke-width': 0.16, 'stroke-linejoin': 'round', opacity: 0 });
-    this.svg.insertBefore(this.hint, this.svg.querySelector('.pr-guide'));
-    this.track(gsap.to(this.hint, { opacity: 0.55, duration: 1.1, ease: 'sine.inOut', repeat: -1, yoyo: true }));
-  }
-
-  private stopBreathing(): void {
-    if (!this.hint) return;
-    const el = this.hint;
-    this.hint = null;
-    gsap.killTweensOf(el);
-    gsap.to(el, { opacity: 0, duration: isReduced() ? 0 : 0.2, onComplete: () => el.remove() });
-  }
-
-  /**
-   * Replace the side panel: the old lines lift away, the new ones rise in one after another. `build` runs at the
-   * swap so DOM queries (tests, keyboard) see only the live step's controls.
-   */
+  // ---------------------------------------------------------------- side panel
+  /** Replace the side panel: the old lines lift away, the new ones rise in one after another. */
   private swapSide(build: () => Node[], after?: () => void): void {
     const old = [...this.side.children];
     const put = () => {
-      // keep the card from snapping to a new height: measure before and after, then ease between the two
-      const h0 = this.card.offsetHeight;
       clear(this.side);
       const nodes = build();
       this.side.append(...nodes);
-      const h1 = this.card.offsetHeight;
-      if (!isReduced() && Math.abs(h1 - h0) > 2) {
-        this.track(gsap.fromTo(this.card, { height: h0 }, { height: h1, duration: 0.35, ease: EASE.OUT, clearProps: 'height' }));
-      }
       const els = nodes.filter((n): n is HTMLElement => n instanceof HTMLElement);
-      if (els.length) this.track(gsap.fromTo(els, { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: isReduced() ? 0 : 0.35, ease: EASE.OUT, stagger: isReduced() ? 0 : 0.07, clearProps: 'transform' }));
+      if (els.length && !isReduced()) this.track(gsap.fromTo(els, { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.35, ease: EASE.OUT, stagger: 0.07, clearProps: 'transform' }));
       after?.();
     };
     if (!old.length || isReduced()) { put(); return; }
@@ -358,180 +511,357 @@ export class Practice {
     this.track(gsap.to(old, { opacity: 0, y: -10, duration: 0.16, ease: EASE.IN, stagger: 0.03, onComplete: put }));
   }
 
-  private showTap(): void {
-    this.swapSide(() => [h('p', { class: 'h2', text: T('practiceTap') }), h('p', { class: 'body', text: T('practiceGuide') })]);
-    this.say('practiceTap', true);
-    this.say('practiceGuide', false);
+  private setNote(key: string | null, tone: 'warn' | 'good' = 'warn'): void {
+    const n = this.note;
+    if (!n) return;
+    n.textContent = key ? T(key) : '';
+    n.classList.toggle('is-good', tone === 'good');
+    if (!key) return;
+    this.say(key);
+    if (!isReduced()) this.track(gsap.fromTo(n, { opacity: 0, y: 6 }, { opacity: 1, y: 0, duration: 0.3, ease: EASE.OUT }));
   }
 
-  private traceFrom(start: number): void {
-    this.step = 'load';
+  // ---------------------------------------------------------------- step 1: tap the sides
+  private showTap(): void {
+    this.note = h('p', { class: 'practice__note', role: 'status', 'data-testid': 'practice-note' });
+    this.counter = h('span', { class: 'practice__count num', 'data-testid': 'practice-count' });
+    const pips = h('span', { class: 'practice__pips', 'aria-hidden': 'true' }, h('i'), h('i'), h('i'), h('i'));
+    this.swapSide(() => [h('p', { class: 'h2 practice__say', text: T('practiceTap') }), h('div', { class: 'practice__progress' }, pips, this.counter as HTMLElement), this.note as HTMLElement],
+      () => this.updateCount());
+    this.say('practiceTap');
+  }
+
+  private updateCount(): void {
+    if (!this.counter) return;
+    this.counter.textContent = T('practiceSides', { n: this.tapped.length });
+    this.side.querySelectorAll('.practice__pips i').forEach((p, k) => p.classList.toggle('on', k < this.tapped.length));
+  }
+
+  private tapSide(i: number): void {
+    if (this.step !== 'tap') return;
+    if (this.tapped.includes(i)) { this.track(pulse(this.labels[i])); return; }
+    // the way round: on from the side tapped last, or back from it
+    const prev = this.tapped[this.tapped.length - 1];
+    const back = prev !== undefined && (prev - i + 4) % 4 === 1;
+    if (this.tapped.length === 1) this.dir = back ? -1 : 1;
+    this.tapped.push(i);
     this.sfx('key');
-    this.stopBreathing();
-    const order = [0, 1, 2, 3].map((k) => (start + k) % 4);
-    // The sum is built from spans so it grows term by term; its text reads "4 + 2 + 4 + 2 = 12 units" when done.
-    const eq = h('p', { class: 'eq num', 'data-testid': 'practice-sum', 'aria-live': 'polite' });
-    this.swapSide(() => [eq]);
-    const tl = this.track(gsap.timeline({ delay: isReduced() ? 0 : 0.2 }));
-    const comet = s('circle', { class: 'pr-comet', r: 0.11, fill: '#FFE3A8', opacity: 0 });
-    let t = 0;
-    order.forEach((i, k) => {
-      const a = this.corners[i], b = this.corners[(i + 1) % 4];
-      const line = s('line', { class: 'pr-trace', x1: a[0], y1: a[1], x2: b[0], y2: b[1], stroke: '#FFBF47', 'stroke-width': 0.12, 'stroke-linecap': 'round', opacity: 0 });
-      this.svg.insertBefore(line, this.svg.querySelector('.pr-guide'));
-      const dur = isReduced() ? 0 : this.lens[i] / TRACE_SPEED + 0.15;
-      tl.add(() => {
-        line.setAttribute('opacity', '1');
-        if (!comet.parentNode) this.svg.insertBefore(comet, this.svg.querySelector('.pr-base'));
-        this.sfx('key');
-      }, t);
-      tl.add(drawPath(line, { duration: dur, ease: 'none' }), t);
-      if (!isReduced()) {
-        tl.fromTo(comet, { attr: { cx: a[0], cy: a[1] }, opacity: 1 }, { attr: { cx: b[0], cy: b[1] }, duration: dur, ease: 'none', immediateRender: false }, t);
-      }
-      // the length is counted: it flashes amber, swells and joins the sum
+    const [a, b] = back ? [this.corners[(i + 1) % 4], this.corners[i]] : [this.corners[i], this.corners[(i + 1) % 4]];
+    const lit = s('line', { class: 'pr-lit', x1: a[0], y1: a[1], x2: b[0], y2: b[1] });
+    this.svg.insertBefore(lit, this.guide);
+    this.track(drawPath(lit, { duration: this.dur(0.32), ease: 'power1.out' }));
+    this.sideLines[i].classList.add('is-on');
+    this.labels[i].classList.add('is-on');
+    if (!isReduced()) this.track(gsap.fromTo(this.labels[i], { scale: 1.5, transformOrigin: '50% 50%' }, { scale: 1, duration: 0.45, ease: 'back.out(3)' }));
+    this.updateCount();
+    this.setNote(null);
+    // the relay corner: its sides are rope too
+    const relaySide = i === 1 || i === 2;
+    if (relaySide && !this.tapped.slice(0, -1).some((x) => x === 1 || x === 2)) this.setNote('practiceRelayNote', 'good');
+    if (this.tapped.length < 4) { this.armIdle(); return; }
+    clearTimeout(this.idle);
+    this.step = 'answer';
+    // the sides are done: they stop being buttons (no hover band, and Enter belongs to the keypad now)
+    const focused = document.activeElement;
+    this.svg.querySelectorAll('.pr-hit').forEach((n) => { n.setAttribute('tabindex', '-1'); n.removeAttribute('role'); n.classList.add('is-done'); });
+    if (focused instanceof SVGElement && this.svg.contains(focused)) (focused as SVGElement & { blur(): void }).blur();
+    const glow = s('polygon', { class: 'pr-glow', points: this.corners.map((p) => p.join(',')).join(' ') });
+    this.svg.insertBefore(glow, this.guide);
+    this.sfx('pinLock');
+    this.track(gsap.to(glow, { opacity: 0, duration: this.dur(0.9), ease: 'power2.out', onComplete: () => glow.remove() }));
+    this.track(gsap.delayedCall(this.dur(0.7), () => this.showAnswer()));
+  }
+
+  private tapGuide(): void {
+    if (this.step !== 'tap') return;
+    this.sfx('keyErase');
+    this.track(shake(this.guide));
+    const line = this.guide.querySelector('.pr-guide') as SVGElement;
+    line.classList.add('is-wrong');
+    window.setTimeout(() => line.classList.remove('is-wrong'), 900);
+    this.setNote('practiceNotThere');
+    this.armIdle();
+  }
+
+  /** After a pause with sides still to tap, the next missing side blinks once. */
+  private armIdle(): void {
+    clearTimeout(this.idle);
+    if (this.step !== 'tap' || this.tapped.length === 0) return;
+    this.idle = window.setTimeout(() => {
+      if (this.step !== 'tap') return;
+      const last = this.tapped[this.tapped.length - 1];
+      const next = this.dir === 1 ? (last + 1) % 4 : (last + 3) % 4;
+      const miss = this.tapped.includes(next) ? [0, 1, 2, 3].find((k) => !this.tapped.includes(k)) : next;
+      if (miss === undefined) return;
+      const el = this.sideLines[miss];
+      el.classList.add('is-blink');
+      window.setTimeout(() => el.classList.remove('is-blink'), 1000);
+      if (this.tapped.length === 3) this.setNote('practiceMissed');
+    }, IDLE_BLINK_MS);
+  }
+
+  // ---------------------------------------------------------------- step 2: how much rope?
+  /** The sides from Base, the way the player traced them. */
+  private order(): number[] {
+    return this.dir === 1 ? [0, 1, 2, 3] : [3, 2, 1, 0];
+  }
+
+  private sumText(total: string): string {
+    return `${this.order().map((i) => this.lens[i]).join(' + ')} = ${total}`;
+  }
+
+  private showAnswer(): void {
+    this.stepScope.dispose(); // the last step's buttons go; this step's are bound below (before the panel swaps)
+    this.entered = '';
+    this.entry = h('div', { class: 'entry num', 'data-testid': 'practice-entry', role: 'status', 'aria-live': 'polite' });
+    this.note = h('p', { class: 'practice__note', role: 'status', 'data-testid': 'practice-note' });
+    this.help = h('p', { class: 'eq eq--small num practice__help', 'data-testid': 'practice-help', hidden: true });
+    const keys = h('div', { class: 'keys practice__keys' });
+    for (const d of [1, 2, 3, 4, 5, 6, 7, 8, 9, 0]) {
+      const b = h('button', { class: 'key num', type: 'button', 'data-key': String(d) }, String(d));
+      onAction(this.stepScope, b, () => this.digit(d), 0);
+      keys.appendChild(b);
+    }
+    const erase = h('button', { class: 'key key--word practice__erase', type: 'button', 'data-key': 'erase', 'data-testid': 'practice-erase' }, icon('erase'), h('span', { text: T('btnErase') }));
+    onAction(this.stepScope, erase, () => this.erase(), 0);
+    const ok = h('button', { class: 'btn btn--primary practice__ok', type: 'button', 'data-testid': 'practice-check' }, T('btnDone'));
+    onAction(this.stepScope, ok, () => this.check());
+    this.swapSide(() => [h('p', { class: 'h2 practice__say', text: T('practiceHow') }), this.help as HTMLElement, this.entry as HTMLElement, keys,
+      h('div', { class: 'practice__row' }, erase, ok), this.note as HTMLElement], () => this.render());
+    this.say('practiceHow');
+  }
+
+  private render(): void {
+    if (!this.entry) return;
+    clear(this.entry);
+    this.entry.append(h('span', { text: this.entered }), h('i', { class: 'entry__caret', 'aria-hidden': 'true' }), h('span', { class: 'entry__unit', text: T('units') }));
+  }
+
+  private digit(d: number): void {
+    if (this.step !== 'answer') return;
+    this.sfx('key');
+    this.entered = (this.entered + d).replace(/^0+/, '').slice(0, 3);
+    this.entry?.classList.remove('is-wrong');
+    this.render();
+    const b = this.side.querySelector(`[data-key="${d}"]`);
+    if (b && !isReduced()) gsap.fromTo(b, { scale: 0.9 }, { scale: 1, duration: 0.25, ease: 'back.out(3)' });
+  }
+
+  private erase(): void {
+    if (this.step !== 'answer') return;
+    this.sfx('keyErase');
+    this.entered = this.entered.slice(0, -1);
+    this.render();
+  }
+
+  private check(): void {
+    if (this.step !== 'answer' || !this.entered) return;
+    const n = Number(this.entered);
+    if (n === PR_TOTAL) { this.right(); return; }
+    this.mistakes++;
+    this.entry?.classList.add('is-wrong');
+    if (this.entry) this.track(shake(this.entry));
+    this.sfx('failMech');
+    this.ghost(n);
+    this.setNote(n < PR_TOTAL ? 'practiceShort' : 'practiceLong');
+    // second mistake: the sum with a "?"; third: the total
+    if (this.help && this.mistakes >= 2) {
+      this.help.hidden = false;
+      this.help.textContent = this.sumText(this.mistakes >= 3 ? String(PR_TOTAL) : '?');
+      if (!isReduced()) this.track(gsap.fromTo(this.help, { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.35, ease: EASE.OUT }));
+    }
+    this.entered = '';
+    this.render();
+  }
+
+  /** Points along the traced route from Base, `units` long (it stops at the end of the loop). */
+  private along(units: number): [number, number][] {
+    const c = this.corners;
+    const pts: [number, number][] = [c[0]];
+    let left = units;
+    for (const i of this.order()) {
+      const from = this.dir === 1 ? c[i] : c[(i + 1) % 4];
+      const to = this.dir === 1 ? c[(i + 1) % 4] : c[i];
+      const L = this.lens[i];
+      if (left >= L) { pts.push(to); left -= L; continue; }
+      const f = left / L;
+      pts.push([from[0] + (to[0] - from[0]) * f, from[1] + (to[1] - from[1]) * f]);
+      return pts;
+    }
+    return pts;
+  }
+
+  /** What the typed rope would do: run out before Base, or come home with rope to spare. */
+  private ghost(n: number): void {
+    const pts = this.along(Math.min(n, PR_TOTAL));
+    const g = s('g', { class: 'pr-ghost' });
+    const line = s('polyline', { points: pts.map((p) => p.join(',')).join(' ') });
+    g.appendChild(line);
+    this.svg.insertBefore(g, this.guide);
+    const end = pts[pts.length - 1];
+    const tl = this.track(gsap.timeline({ onComplete: () => g.remove() }));
+    tl.add(drawPath(line, { duration: this.dur(Math.min(1.1, 0.1 * Math.min(n, PR_TOTAL))), ease: 'none' }));
+    if (n < PR_TOTAL) {
+      const dot = s('g', { class: 'pr-ghost__end', transform: `translate(${end[0]} ${end[1]})` }, s('circle', { r: 0.13 }), s('path', { d: 'M-0.06 -0.06l0.12 0.12M0.06 -0.06l-0.12 0.12' }));
+      tl.add(() => { g.appendChild(dot); if (!isReduced()) gsap.fromTo(dot, { scale: 0, svgOrigin: `${end[0]} ${end[1]}` }, { scale: 1, duration: 0.3, ease: 'back.out(3)' }); });
+    } else {
+      // a loose coil of spare rope hangs at Base
+      const coil = s('path', { class: 'pr-ghost__coil', d: 'M0 2 c -0.5 0.15 -0.7 0.7 -0.3 0.9 c 0.4 0.2 0.6 -0.35 0.2 -0.5 c -0.35 -0.1 -0.55 0.3 -0.3 0.45' });
+      const lab = s('text', { class: 'pr-ghost__lab', x: -0.8, y: 2.8, 'text-anchor': 'middle', text: `+${n - PR_TOTAL}` });
+      tl.add(() => { g.append(coil, lab); this.track(drawPath(coil, { duration: this.dur(0.4) })); });
+    }
+    tl.to(g, { opacity: 0, duration: this.dur(0.5) }, `+=${isReduced() ? 1.6 : 1.3}`);
+  }
+
+  private right(): void {
+    this.step = 'load';
+    this.entry?.classList.add('is-right');
+    this.sfx('pinLock');
+    // the lengths count one by one, the way round, and the sum builds where the note was
+    const eq = h('p', { class: 'eq num', 'data-testid': 'practice-sum' });
+    if (this.help) this.help.hidden = true;
+    this.note?.replaceWith(eq);
+    this.note = null;
+    this.side.querySelectorAll<HTMLButtonElement>('.practice__keys .key, .practice__row button').forEach((b) => { b.disabled = true; });
+    const tl = this.track(gsap.timeline());
+    const step = this.dur(0.22);
+    this.order().forEach((i, k) => {
       tl.add(() => {
         const lab = this.labels[i];
-        lab.setAttribute('fill', '#FFBF47');
-        if (!isReduced()) gsap.fromTo(lab, { scale: 1.45, transformOrigin: '50% 50%' }, { scale: 1, duration: 0.45, ease: 'back.out(3)' });
+        if (!isReduced()) gsap.fromTo(lab, { scale: 1.45, transformOrigin: '50% 50%' }, { scale: 1, duration: 0.4, ease: 'back.out(3)' });
         if (k > 0) eq.append(h('span', { class: 'eq__op', text: ' + ' }));
         const term = h('span', { class: 'eq__term', text: String(this.lens[i]) });
         eq.append(term);
-        if (!isReduced()) gsap.fromTo(term, { opacity: 0, y: 10, scale: 0.6 }, { opacity: 1, y: 0, scale: 1, duration: 0.35, ease: 'back.out(2.4)' });
-      }, t + dur);
-      t += dur + (isReduced() ? 0 : 0.12);
+        if (!isReduced()) gsap.fromTo(term, { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.3, ease: 'back.out(2.4)' });
+        this.sfx('key');
+      }, this.dur(0.15) + k * step);
     });
-    // the loop closes: the comet fades, the whole outside flashes, and the total counts up
-    tl.add(() => {
-      comet.remove();
-      eq.append(h('span', { class: 'eq__op', text: ' = ' }));
-      const total = h('span', { class: 'eq__total', text: '0' });
-      eq.append(total, h('span', { class: 'eq__unit', text: ` ${T('units')}` }));
-      this.sfx('pinLock');
-      this.track(countTo(total, 0, 12));
-      if (!isReduced()) {
-        gsap.fromTo(total, { scale: 0.7 }, { scale: 1, duration: 0.5, ease: 'back.out(2.2)' });
-        const glow = s('polygon', { points: this.corners.map((p) => p.join(',')).join(' '), fill: 'rgba(255,191,71,0.18)', stroke: '#FFE3A8', 'stroke-width': 0.2, 'stroke-linejoin': 'round', opacity: 0.9 });
-        this.svg.insertBefore(glow, this.svg.querySelector('.pr-guide'));
-        gsap.to(glow, { opacity: 0, duration: 0.8, ease: 'power2.out', onComplete: () => glow.remove() });
-      }
-    }, t);
-    tl.add(() => this.showLoad(), isReduced() ? t : t + 1.1);
+    tl.add(() => { eq.append(h('span', { class: 'eq__op', text: ' = ' }), h('span', { class: 'eq__total', text: String(PR_TOTAL) })); }, this.dur(0.15) + 4 * step);
+    tl.add(() => this.showLoad(), this.dur(0.15) + 4 * step + this.dur(0.9));
+  }
+
+  // ---------------------------------------------------------------- step 3 + 4: load and fire
+  private launcher(): Launcher {
+    const wraps = [0.42, 0.5, 0.58, 0.66].map((r) => s('circle', { class: 'pr-wrap', r, cx: 0, cy: 0 }));
+    const spool = s('g', { class: 'pr-spool' }, s('circle', { r: 0.78, class: 'pr-spool__rim' }), ...wraps, s('circle', { r: 0.3, class: 'pr-spool__hub' }),
+      s('path', { d: 'M0 -0.3v0.6M-0.3 0h0.6', class: 'pr-spool__spoke' }));
+    const svg = s('svg', { viewBox: '-1.1 -1.1 4.6 2.2', class: 'pr-launcher', 'aria-hidden': 'true' },
+      s('rect', { x: 0.4, y: -0.42, width: 2.6, height: 0.84, rx: 0.2, class: 'pr-launcher__body' }),
+      s('rect', { x: 2.9, y: -0.2, width: 0.5, height: 0.4, rx: 0.08, class: 'pr-launcher__muzzle' }),
+      spool);
+    wraps.forEach((w) => w.setAttribute('opacity', '0'));
+    const num = h('b', { class: 'num pr-load__num', 'data-testid': 'practice-loaded', text: '0' });
+    const el = h('div', { class: 'pr-load' }, svg, h('p', { class: 'pr-load__count' }, num, h('span', { text: ` ${T('units')}` })));
+    return { el, spool, wraps, num };
   }
 
   private showLoad(): void {
-    const sumText = (this.side.querySelector('[data-testid="practice-sum"]') as HTMLElement | null)?.textContent ?? '';
-    const entry = h('div', { class: 'entry num', 'data-testid': 'practice-entry', role: 'status', 'aria-live': 'polite' });
-    const note = h('p', { class: 'body practice__note', role: 'status' });
-    const render = () => { entry.textContent = this.entered; };
-    const keys = h('div', { class: 'keys' });
-    for (const d of [1, 2, 3, 4, 5, 6, 7, 8, 9, 0]) {
-      const b = h('button', { class: 'key num', type: 'button', 'data-key': String(d) }, String(d));
-      onAction(this.scope, b, () => {
-        if (this.step !== 'load') return;
-        this.sfx('key');
-        this.entered = (this.entered + d).replace(/^0+/, '').slice(0, 3);
-        render();
-        entry.classList.remove('is-wrong');
-        if (!isReduced()) {
-          gsap.fromTo(b, { scale: 0.9 }, { scale: 1, duration: 0.25, ease: 'back.out(3)' });
-          gsap.fromTo(entry, { scale: 1.04 }, { scale: 1, duration: 0.2, ease: EASE.OUT });
-        }
-      }, 0);
-      keys.appendChild(b);
-    }
-    const load = h('button', { class: 'btn btn--primary btn--big', type: 'button', 'data-testid': 'practice-load' }, T('btnLoad'));
-    onAction(this.scope, load, () => {
+    this.stepScope.dispose();
+    const L = this.launcher();
+    const load = h('button', { class: 'btn btn--primary btn--big btn--beckon', type: 'button', 'data-testid': 'practice-load' }, T('btnLoad'));
+    onAction(this.stepScope, load, () => {
       if (this.step !== 'load') return;
-      if (this.entered !== '12') {
-        note.textContent = T('practiceNeed');
-        this.say('practiceNeed', true);
-        this.entered = '';
-        render();
-        entry.classList.add('is-wrong');
-        this.track(shake(entry));
-        if (!isReduced()) gsap.fromTo(note, { opacity: 0, y: 6 }, { opacity: 1, y: 0, duration: 0.3, ease: EASE.OUT });
-        // point back at the sum that holds the answer
-        const sum = this.side.querySelector('.eq--small');
-        if (sum) this.track(pulse(sum));
-        return;
-      }
       this.step = 'fire';
-      entry.classList.add('is-right');
-      this.sfx('pinLock');
-      if (isReduced()) { this.showFire(); return; }
-      this.track(gsap.timeline().add(pulse(entry)).add(() => this.showFire(), '+=0.15'));
+      load.disabled = true;
+      load.classList.remove('btn--beckon');
+      this.sfx('spoolWind');
+      // the rope winds onto the spool, turn by turn, as the count climbs to 12
+      const D = this.dur(1.3);
+      const tl = this.track(gsap.timeline({ onComplete: () => this.showFire(L) }));
+      tl.to(L.spool, { rotation: 720, svgOrigin: '0 0', duration: D, ease: 'power2.inOut' }, 0);
+      L.wraps.forEach((w, k) => tl.to(w, { opacity: 1, duration: this.dur(0.2) }, this.dur(0.15 + k * 0.28)));
+      tl.add(countTo(L.num, 0, PR_TOTAL, { duration: D }), 0);
+      tl.add(() => this.sfx('pinLock'), D);
     });
-    this.swapSide(() => [h('p', { class: 'eq eq--small num', text: sumText }), h('p', { class: 'h2', text: T('practiceLoad') }), entry, keys, load, note], render);
-    this.say('practiceLoad', true);
+    this.swapSide(() => [h('p', { class: 'eq eq--small num', text: this.sumText(String(PR_TOTAL)) }), h('p', { class: 'h2 practice__say', text: T('practiceLoadNow') }), L.el, h('span', { class: 'side__grow' }), load],
+      () => requestAnimationFrame(() => load.focus({ preventScroll: true })));
+    this.say('practiceLoadNow');
   }
 
-  private showFire(): void {
-    this.step = 'fire';
-    const fire = h('button', { class: 'btn btn--primary btn--big btn--beckon', type: 'button', 'data-testid': 'practice-fire', 'data-autofocus': true }, T('btnFire'));
-    onAction(this.scope, fire, () => { if (this.step === 'fire') this.slide(); });
-    this.swapSide(() => [h('p', { class: 'h2', text: T('practiceFire') }), fire], () => requestAnimationFrame(() => fire.focus({ preventScroll: true })));
-    this.say('practiceFire', true);
+  private showFire(L: Launcher): void {
+    const fire = h('button', { class: 'btn btn--primary btn--big btn--beckon', type: 'button', 'data-testid': 'practice-fire' }, T('btnFire'));
+    onAction(this.stepScope, fire, () => { if (this.step === 'fire') this.fire(L, fire); });
+    const say = h('p', { class: 'h2 practice__say', text: T('practiceFireNow') });
+    this.side.querySelector('.practice__say')?.replaceWith(say);
+    this.side.querySelector('[data-testid="practice-load"]')?.replaceWith(fire);
+    if (!isReduced()) this.track(gsap.fromTo([say, fire], { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.3, ease: EASE.OUT, stagger: 0.06 }));
+    requestAnimationFrame(() => fire.focus({ preventScroll: true }));
+    this.say('practiceFireNow');
   }
 
-  private slide(): void {
-    this.step = 'done';
-    this.sfx('latchClick');
-    const eq = h('p', { class: 'eq num', 'data-testid': 'practice-eq' });
-    const meterFill = h('span', { class: 'rope-meter__fill' });
-    const meterNum = h('span', { class: 'rope-meter__num num', text: '12' });
-    const meter = h('div', { class: 'rope-meter', 'aria-hidden': 'true' }, h('span', { class: 'rope-meter__track' }, meterFill), meterNum);
-    this.swapSide(() => [h('p', { class: 'h2', text: T('practiceSpan') }), meter, eq]);
-    this.say('practiceSpan', true);
-    // One rider slides the first span (4 units, from Base along the bottom edge), hanging from the pulley and
-    // swinging back as it accelerates, forward as it brakes, then settling.
-    const body = s('g', {}, s('line', { x1: 0, y1: 0, x2: 0, y2: 0.22, stroke: '#09283A', 'stroke-width': 0.04 }), s('circle', { r: 0.08, fill: '#FFBF47', stroke: '#09283A', 'stroke-width': 0.025 }),
-      s('rect', { x: -0.1, y: 0.22, width: 0.2, height: 0.26, rx: 0.08, fill: '#FFBF47', stroke: '#09283A', 'stroke-width': 0.025 }), s('circle', { cy: 0.15, r: 0.09, fill: '#ff8a3d', stroke: '#09283A', 'stroke-width': 0.025 }));
-    const rider = s('g', { class: 'pr-rider' }, body);
-    rider.setAttribute('transform', 'translate(0 2)');
-    this.svg.appendChild(rider);
-    const line = s('line', { x1: 0, y1: 2, x2: 4, y2: 2, stroke: '#72E1CF', 'stroke-width': 0.12, 'stroke-linecap': 'round' });
-    this.svg.insertBefore(line, rider);
-    const st = { u: 0, swing: 0 };
-    const pose = () => {
-      rider.setAttribute('transform', `translate(${(st.u * 4).toFixed(3)} 2)`);
-      body.setAttribute('transform', `rotate(${st.swing.toFixed(2)})`);
-    };
-    const tl = this.track(gsap.timeline({ delay: isReduced() ? 0 : 0.25 }));
-    if (!isReduced()) tl.add(popIn(rider, { duration: 0.35 }));
-    tl.add(drawPath(line, { duration: isReduced() ? 0 : 0.5 }));
+  /** The rope leaves the launcher and runs all the way round, the way it was traced, back to Base. */
+  private fire(L: Launcher, btn: HTMLButtonElement): void {
+    this.step = 'ready';
+    btn.disabled = true;
+    btn.classList.remove('btn--beckon');
+    this.sfx('airRelease');
+    const pts = this.along(PR_TOTAL);
+    this.ropeReveal.setAttribute('points', pts.map((p) => p.join(',')).join(' '));
+    this.rope.style.visibility = '';
+    this.svg.querySelectorAll('.pr-lit').forEach((n) => { this.track(gsap.to(n, { opacity: 0.25, duration: this.dur(0.3) })); });
+    const comet = s('circle', { class: 'pr-comet', r: 0.12, cx: pts[0][0], cy: pts[0][1] });
+    this.svg.insertBefore(comet, this.svg.querySelector('.pr-base'));
+    const D = this.dur(2.4);
+    const tl = this.track(gsap.timeline({ onComplete: () => { comet.remove(); this.rope.removeAttribute('mask'); this.ready(); } }));
+    tl.add(drawPath(this.ropeReveal, { duration: D, ease: 'none' }), 0);
+    tl.to(L.spool, { rotation: 0, svgOrigin: '0 0', duration: D, ease: 'none' }, 0);
+    tl.add(countTo(L.num, PR_TOTAL, 0, { duration: D, ease: 'none' }), 0);
+    const st = { u: 0 };
     tl.to(st, {
-      u: 1, duration: isReduced() ? 0 : 1.8, ease: 'power1.inOut',
+      u: PR_TOTAL, duration: D, ease: 'none',
       onUpdate: () => {
-        // lean against the motion: back while speeding up, forward while braking
-        if (!isReduced()) st.swing = 14 * Math.sin(Math.PI * 2 * st.u) * (st.u < 0.5 ? 1 : 0.8);
-        pose();
-        meterFill.style.transform = `scaleX(${((12 - 4 * st.u) / 12).toFixed(4)})`;
-        meterNum.textContent = String(Math.round(12 - 4 * st.u));
-        this.onRider?.(st.u);
+        const p = this.along(st.u);
+        const e = p[p.length - 1];
+        comet.setAttribute('cx', e[0].toFixed(3));
+        comet.setAttribute('cy', e[1].toFixed(3));
       },
-    });
-    if (!isReduced()) tl.to(st, { keyframes: [{ swing: -9, duration: 0.18 }, { swing: 5, duration: 0.22 }, { swing: -2, duration: 0.2 }, { swing: 0, duration: 0.2 }], ease: 'sine.inOut', onUpdate: pose });
-    tl.add(() => {
-      meterNum.textContent = '8';
-      eq.append(h('span', { text: '12 − 4 = ' }));
-      const left = h('span', { class: 'eq__total', text: '12' });
-      eq.append(left, h('span', { class: 'eq__unit', text: ` ${T('units')}` }));
-      this.track(countTo(left, 12, 8));
-      if (!isReduced()) gsap.fromTo(eq, { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.35, ease: EASE.OUT });
-      const got = h('button', { class: 'btn btn--primary btn--big', type: 'button', 'data-testid': 'got-it' }, T('btnGotIt'));
-      onAction(this.scope, got, () => this.done());
-      const left2 = h('p', { class: 'body', text: T('practiceLeft') });
-      this.side.append(left2, got);
-      this.track(enter([left2, got], { delay: isReduced() ? 0 : 0.25, stagger: isReduced() ? 0 : 0.08 }));
-      this.say('practiceLeft', false);
-      requestAnimationFrame(() => got.focus({ preventScroll: true }));
-    }, isReduced() ? undefined : '-=0.6');
+    }, 0);
+    // a tick as the rope passes each corner
+    let acc = 0;
+    this.order().forEach((i) => { acc += this.lens[i]; tl.add(() => this.sfx('reelTick'), (D * acc) / PR_TOTAL); });
+    L.wraps.forEach((w, k) => tl.to(w, { opacity: 0, duration: this.dur(0.2) }, (D * (k + 1)) / 5));
+    tl.add(() => this.sfx('latchClick'), D);
   }
 
-  /** Keyboard digits for the practice keypad. */
+  // ---------------------------------------------------------------- step 5: ready
+  private ready(): void {
+    this.stepScope.dispose();
+    const go = h('button', { class: 'btn btn--primary btn--big', type: 'button', 'data-testid': 'got-it' }, T('btnStartMission'), icon('arrow', 'icon arrow'));
+    onAction(this.stepScope, go, () => this.done());
+    const glow = s('polygon', { class: 'pr-glow', points: this.corners.map((p) => p.join(',')).join(' ') });
+    this.svg.insertBefore(glow, this.guide);
+    this.track(gsap.to(glow, { opacity: 0, duration: this.dur(1), ease: 'power2.out', onComplete: () => glow.remove() }));
+    this.sfx('resolution');
+    this.swapSide(() => [h('p', { class: 'h1 practice__ready', text: T('practiceReady') }), h('p', { class: 'body', text: T('practiceReadyBody') }),
+      h('p', { class: 'eq eq--small num', text: this.sumText(String(PR_TOTAL)) }), h('span', { class: 'side__grow' }), go],
+    () => requestAnimationFrame(() => go.focus({ preventScroll: true })));
+    this.say('practiceReady');
+  }
+
+  /** Keyboard: digits and Backspace on the keypad, Enter for the step's main action. Returns true when used. */
+  onKey(e: KeyboardEvent, onButton: boolean): boolean {
+    if (this.step === 'answer') {
+      if (/^[0-9]$/.test(e.key)) { this.digit(Number(e.key)); this.flashKey(e.key); return true; }
+      if (e.key === 'Backspace') { this.erase(); this.flashKey('erase'); return true; }
+      if (e.key === 'Enter' && (!onButton || (document.activeElement as HTMLElement | null)?.classList.contains('key'))) { this.check(); return true; }
+      return false;
+    }
+    if (e.key !== 'Enter' || onButton) return false;
+    const main = this.side.querySelector<HTMLButtonElement>('[data-testid="practice-load"], [data-testid="practice-fire"], [data-testid="got-it"]');
+    if (main && !main.disabled) { main.click(); return true; }
+    return false;
+  }
+
+  /** A keypad digit from the keyboard. */
   key(d: number): void {
-    (this.side.querySelector(`[data-key="${d}"]`) as HTMLButtonElement | null)?.click();
+    if (this.step === 'answer') { this.digit(d); this.flashKey(String(d)); }
+  }
+
+  private flashKey(label: string): void {
+    const b = this.side.querySelector<HTMLElement>(`[data-key="${label}"]`);
+    if (!b) return;
+    b.classList.add('is-pressed');
+    setTimeout(() => b.classList.remove('is-pressed'), 110);
   }
 
   /** Card sinks away and the backdrop clears, then the game moves on. */
@@ -539,6 +869,7 @@ export class Practice {
     if (this.leaving) return;
     this.leaving = true;
     this.step = 'done';
+    clearTimeout(this.idle);
     for (const t of this.tweens) t.kill();
     this.tweens = [];
     if (isReduced()) { this.dispose(); this.finish(); return; }
@@ -550,9 +881,11 @@ export class Practice {
 
   /** Destroy practice state completely. */
   dispose(): void {
+    clearTimeout(this.idle);
     for (const t of this.tweens) t.kill();
     this.tweens = [];
     gsap.killTweensOf([this.el, this.card]);
+    this.stepScope.dispose();
     this.scope.dispose();
     this.el.remove();
   }
