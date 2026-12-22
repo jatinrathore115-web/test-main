@@ -47,6 +47,11 @@ export class RayIndex {
     return !this.hitGrid(a, dir, far);
   }
 
+  /** Bake now (the first query would otherwise do it). */
+  prepare(ray: THREE.Raycaster): void {
+    if (!this.built || this.moved()) this.build(ray);
+  }
+
   // ------------------------------------------------------------------ bake
 
   private build(ray: THREE.Raycaster): void {

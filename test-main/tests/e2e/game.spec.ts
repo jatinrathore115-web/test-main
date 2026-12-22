@@ -312,8 +312,10 @@ for (const [w, h] of VIEWPORTS) {
     const ctx = await browser.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch });
     const page = await ctx.newPage();
     await boot(page, 'tier=low');
-    await play(page, [], (s) => s.phase === 'plan');
-    // the plan opens with a short reveal (the chart draws, then the keypad slides in): measure once it has settled
+    // the plan opens with a short reveal (the chart draws, then the keypad slides in): measure once it has settled.
+    // Until the chart is drawn the keypad card waits, still, at its slide-in start (40px right), so stillness alone
+    // is not enough: the 'settle' hold lifts only when the slide-in completes.
+    await play(page, [], (s) => s.phase === 'plan' && !s.holds.includes('settle'));
     await expect.poll(async () => {
       const a = await tid(page, 'entry').first().boundingBox();
       await page.waitForTimeout(250);

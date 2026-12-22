@@ -132,11 +132,11 @@ export class SpriteKit {
 
   async load(ids: string[], progress?: (f: number) => void): Promise<void> {
     await loadSpriteScript();
-    const want = [...new Set(ids.map((id) => (ATLAS.chars[id] ? id : ATLAS.fallback)))];
+    const want = [...new Set(ids.map((id) => (ATLAS.chars[id] ? id : ATLAS.fallback)))].filter((id) => !this.textures.has(id));
     let done = 0;
     await Promise.all(want.map(async (id) => {
       const src = window.LLR_SPRITES?.[id] ?? ATLAS.chars[id].file;
-      const tex = await this.loader.loadAsync(src);
+      const tex = await this.fetchTexture(src);
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.magFilter = THREE.LinearFilter; // smooth painted art up close
       tex.minFilter = THREE.LinearMipmapLinearFilter; // no shimmer far away
@@ -145,6 +145,31 @@ export class SpriteKit {
       this.textures.set(id, tex);
       progress?.(++done / want.length);
     }));
+  }
+
+  /**
+   * One sheet as a texture. The image is decoded by createImageBitmap, off the main thread, and already flipped
+   * the way the cards' UVs expect, so the GPU upload is a plain copy. (Through an <img> the browser decodes the
+   * 2048px WebP synchronously inside texImage2D: about 90 ms of frozen main thread per sheet.)
+   */
+  private async fetchTexture(src: string): Promise<THREE.Texture> {
+    if (typeof createImageBitmap === 'function' && typeof fetch === 'function') {
+      try {
+        const res = await fetch(src);
+        if (!res.ok) throw new Error(String(res.status));
+        const bmp = await createImageBitmap(await res.blob(), { imageOrientation: 'flipY', premultiplyAlpha: 'none' });
+        const tex = new THREE.Texture(bmp);
+        tex.flipY = false; // flipped while decoding
+        tex.needsUpdate = true;
+        return tex;
+      } catch { /* the plain image path below */ }
+    }
+    return this.loader.loadAsync(src);
+  }
+
+  /** Every sheet loaded so far. */
+  loaded(): THREE.Texture[] {
+    return [...this.textures.values()];
   }
 
   /** Atlas id for a character: its own sheet, or the lead rescuer's until its sheet exists. */
@@ -193,6 +218,7 @@ export class SpritePerson {
   private atlas: CharAtlas;
   private tex: THREE.Texture;
   private scale: number;
+  private readonly build: string;
   private readonly phase: number;
   /** The card, pivoted at the frame's anchor (feet standing, grip hanging). */
   private card = new THREE.Group();
@@ -229,6 +255,7 @@ export class SpritePerson {
     this.atlas = kit.atlas(look.id);
     this.tex = kit.texture(look.id);
     this.ppm = this.atlas.ppm ?? kit.ppm;
+    this.build = look.build;
     // A character still on the lead rescuer's sheet takes its own height from its build.
     this.scale = kit.atlasId(look.id) === look.id ? 1 : (BUILD_HEIGHT[look.build] ?? 1);
     this.root.name = `Sprite:${look.id}`;
@@ -275,6 +302,19 @@ export class SpritePerson {
     }
 
     this.setFrame('idle', false);
+  }
+
+  /** Switch to the person's own sheet once it has loaded (they start on the lead rescuer's). */
+  rebind(): void {
+    const tex = this.kit.texture(this.id);
+    if (tex === this.tex) return;
+    this.atlas = this.kit.atlas(this.id);
+    this.tex = tex;
+    this.ppm = this.atlas.ppm ?? this.kit.ppm;
+    this.scale = this.kit.atlasId(this.id) === this.id ? 1 : (BUILD_HEIGHT[this.build] ?? 1);
+    this.mat.map = tex;
+    (this.shadowCard.customDepthMaterial as THREE.MeshDepthMaterial).map = tex;
+    this.setFrame(this.frameKey || 'idle', this.frameMirror);
   }
 
   get action(): ActionName {

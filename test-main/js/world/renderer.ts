@@ -44,5 +44,8 @@ export function createRenderer(canvas: HTMLCanvasElement, tier: Tier): THREE.Web
   renderer.toneMappingExposure = 1.0;
   renderer.shadowMap.enabled = tier === 'high';
   renderer.shadowMap.type = THREE.PCFShadowMap;
+  // Reading every program's info log makes the first draw wait for each shader to finish linking (about 0.3 s
+  // on the title). The shaders are fixed and tested, so only the test and debug builds keep the check.
+  renderer.debug.checkShaderErrors = /[?&](test|debug)\b/.test(location.search);
   return renderer;
 }

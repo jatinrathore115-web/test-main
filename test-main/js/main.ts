@@ -65,7 +65,9 @@ async function boot(): Promise<void> {
     if (probe.ok) {
       try {
         const env: StageEnv = { say: () => undefined, sfx: () => undefined, loop: () => undefined };
-        world = new WorldStage(canvas, pickTier(), env, floatLayer, (p) => step(0.3 + p * 0.6, p < 0.5 ? 'loadCrew' : 'loadShaders'));
+        const start = Math.min(routes.length - 1, Math.max(0, ctrl.state.continueMission ?? 0));
+        world = new WorldStage(canvas, pickTier(), env, floatLayer, (p) => step(0.3 + p * 0.6, p < 0.5 ? 'loadCrew' : 'loadShaders'),
+          { route: routes[start], teaching: teaching[start], index: start });
         await (world as WorldStage).ready;
       } catch (e) {
         console.warn('[boot] 3D failed', e);

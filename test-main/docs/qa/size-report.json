@@ -1,19 +1,19 @@
 {
   "root": "dist",
-  "generated": "2026-12-22T12:05:43.577Z",
+  "generated": "2026-12-22T12:31:54.618Z",
   "total": {
-    "bytes": 14804223,
-    "transfer": 12230462
+    "bytes": 14806329,
+    "transfer": 12231181
   },
   "web": {
-    "bytes": 7789212,
-    "transfer": 6969675
+    "bytes": 7791318,
+    "transfer": 6970394
   },
   "byExt": {
     ".js": {
       "files": 5,
-      "bytes": 8096228,
-      "transfer": 5567872
+      "bytes": 8098334,
+      "transfer": 5568591
     },
     ".webp": {
       "files": 16,
@@ -91,8 +91,8 @@
     {
       "file": "js\\game.js",
       "ext": ".js",
-      "bytes": 1053487,
-      "transfer": 296735
+      "bytes": 1055593,
+      "transfer": 297454
     },
     {
       "file": "assets\\images\\sprites\\Rio.webp",

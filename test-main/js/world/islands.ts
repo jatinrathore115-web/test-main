@@ -66,9 +66,18 @@ function rng(seed: number): () => number {
   };
 }
 
+// The lattice hash, remembered: a terrain build asks for the same few thousand lattice corners millions of
+// times (four per noise sample, several octaves per height), and Math.sin was most of the island build time.
+// A direct-mapped cache keyed by the exact integer corner returns exactly what the formula would.
+const HASH_N = 1 << 16, HASH_M = HASH_N - 1;
+const hashX = new Float64Array(HASH_N), hashZ = new Float64Array(HASH_N), hashV = new Float64Array(HASH_N).fill(-1);
 function hash2(x: number, z: number): number {
+  const i = (Math.imul(x | 0, 73856093) ^ Math.imul(z | 0, 19349663)) & HASH_M;
+  if (hashV[i] >= 0 && hashX[i] === x && hashZ[i] === z) return hashV[i];
   const s = Math.sin(x * 127.1 + z * 311.7) * 43758.5453;
-  return s - Math.floor(s);
+  const v = s - Math.floor(s);
+  hashX[i] = x; hashZ[i] = z; hashV[i] = v;
+  return v;
 }
 
 function vnoise(x: number, z: number): number {

@@ -74,8 +74,14 @@ export class WorldStage implements Stage {
   private lost = false;
   private stageEnv: StageEnv;
   private finaleCrowd = false;
+  private disposed = false;
 
-  constructor(private canvas: HTMLCanvasElement, private tier: Tier, env: StageEnv, private overlay: HTMLElement, progress: (p: number) => Promise<void>) {
+  /**
+   * `first` is the mission the title opens on: its islands are built and its crew loaded during the boot screen,
+   * so the title is ready the moment it shows. Everyone else's sprite sheet follows in the background.
+   */
+  constructor(private canvas: HTMLCanvasElement, private tier: Tier, env: StageEnv, private overlay: HTMLElement, progress: (p: number) => Promise<void>,
+    private first?: { route: Route; teaching: Teaching; index: number }) {
     this.stageEnv = env;
     this.renderer = createRenderer(canvas, tier);
     this.rig = new CameraRig(canvas.clientWidth / Math.max(1, canvas.clientHeight));
@@ -101,7 +107,8 @@ export class WorldStage implements Stage {
     // The crew are Figma AI pixel-art sprites (HD-2D) on camera-facing cards.
     this.kit = new SpriteKit(this.renderer.capabilities.getMaxAnisotropy());
     const ids = [OPERATOR_ID, ...allDiverIds()];
-    await this.kit.load(ids);
+    const now = this.first ? [OPERATOR_ID, ...this.first.route.pickups.map((p) => p.name as string)] : ids;
+    await this.kit.load(now, (f) => void progress(0.15 + 0.3 * f));
     for (const id of ids) {
       const p = new Person(crewLook(id), this.kit);
       p.setVisible(false);
@@ -113,18 +120,53 @@ export class WorldStage implements Stage {
     this.scene.add(this.plane.group);
     await progress(0.45);
     this.resize();
-    await progress(0.7);
-    this.warm();
+    await progress(0.55);
+    if (this.first) {
+      this.buildMission(this.first.route, this.first.teaching, this.first.index);
+      await progress(0.8);
+      // the title's camera search casts its view rays against these islands: index them now, not on the title
+      const index = new RayIndex((this.islands as IslandWorld).group);
+      index.prepare(this.ray);
+      this.rayIndex = index;
+    }
+    await progress(0.9);
+    await this.warm(true);
     await progress(1);
+    void this.loadRest(ids.filter((id) => !now.includes(id)));
+  }
+
+  /** The rest of the crew, after the title is up: each person moves onto their own sheet as it arrives. */
+  private async loadRest(ids: string[]): Promise<void> {
+    if (!ids.length) return;
+    const had = new Set(this.kit.loaded());
+    try { await this.kit.load(ids); } catch { return; /* they keep the lead rescuer's sheet */ }
+    if (this.disposed) return;
+    for (const tex of this.kit.loaded()) {
+      if (had.has(tex)) continue;
+      // one upload per frame, so the title never hitches
+      await new Promise((r) => requestAnimationFrame(r));
+      if (this.disposed) return;
+      try { this.renderer.initTexture(tex); } catch { /* uploads on first draw */ }
+    }
+    for (const p of this.people.values()) p.rebind();
   }
 
   /**
    * Compile every shader and upload every texture now, hidden things included (people, the aircraft, canopies,
    * the islands just built), so nothing stalls a frame the first time a camera sees it.
    */
-  private warm(): void {
+  private warm(): void;
+  private warm(async: true): Promise<void>;
+  private warm(async = false): Promise<void> | void {
     const hidden: THREE.Object3D[] = [];
     this.scene.traverse((o) => { if (!o.visible) { hidden.push(o); o.visible = true; } });
+    // During boot nothing is drawn yet, so the shaders can link in parallel while the main thread stays free.
+    if (async) {
+      return this.renderer.compileAsync(this.scene, this.rig.persp).catch(() => undefined).then(() => {
+        for (const o of hidden) o.visible = false;
+        this.warm();
+      });
+    }
     try {
       this.renderer.compile(this.scene, this.rig.persp);
       const seen = new Set<THREE.Texture>();
@@ -142,7 +184,11 @@ export class WorldStage implements Stage {
 
   // ------------------------------------------------------------------ mission
   setMission(route: Route, teaching: Teaching, index: number): void {
-    if (index === this.index && this.islands) return;
+    if (this.buildMission(route, teaching, index)) this.warm();
+  }
+
+  private buildMission(route: Route, teaching: Teaching, index: number): boolean {
+    if (index === this.index && this.islands) return false;
     this.route = route;
     this.index = index;
     if (this.islands) {
@@ -154,7 +200,7 @@ export class WorldStage implements Stage {
     this.sea.setShoreMap(this.islands.shoreMap, this.islands.shoreRect);
     this.ropes.clear();
     this.finaleCrowd = false;
-    this.warm();
+    return true;
   }
 
   private get r(): Route {
@@ -1668,6 +1714,7 @@ export class WorldStage implements Stage {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.canvas.removeEventListener('webglcontextlost', this.onLost);
     this.canvas.removeEventListener('webglcontextrestored', this.onRestored);
     this.clearLabels();
