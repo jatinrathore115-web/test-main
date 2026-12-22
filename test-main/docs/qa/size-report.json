@@ -1,19 +1,19 @@
 {
   "root": "dist",
-  "generated": "2026-12-22T12:31:54.618Z",
+  "generated": "2026-12-22T13:27:15.372Z",
   "total": {
-    "bytes": 14806329,
-    "transfer": 12231181
+    "bytes": 14844890,
+    "transfer": 12269048
   },
   "web": {
-    "bytes": 7791318,
-    "transfer": 6970394
+    "bytes": 7829879,
+    "transfer": 7008261
   },
   "byExt": {
     ".js": {
       "files": 5,
-      "bytes": 8098334,
-      "transfer": 5568591
+      "bytes": 8099144,
+      "transfer": 5568827
     },
     ".webp": {
       "files": 16,
@@ -26,9 +26,9 @@
       "transfer": 66388
     },
     ".m4a": {
-      "files": 58,
-      "bytes": 1261824,
-      "transfer": 1261824
+      "files": 63,
+      "bytes": 1299412,
+      "transfer": 1299412
     },
     ".css": {
       "files": 1,
@@ -42,8 +42,8 @@
     },
     ".json": {
       "files": 1,
-      "bytes": 12726,
-      "transfer": 4473
+      "bytes": 12889,
+      "transfer": 4516
     },
     ".txt": {
       "files": 2,
@@ -91,8 +91,8 @@
     {
       "file": "js\\game.js",
       "ext": ".js",
-      "bytes": 1055593,
-      "transfer": 297454
+      "bytes": 1055957,
+      "transfer": 297558
     },
     {
       "file": "assets\\images\\sprites\\Rio.webp",
@@ -557,16 +557,16 @@
       "transfer": 13057
     },
     {
+      "file": "locales\\locales.json",
+      "ext": ".json",
+      "bytes": 12889,
+      "transfer": 4516
+    },
+    {
       "file": "assets\\VO\\en\\joinRishi.m4a",
       "ext": ".m4a",
       "bytes": 12864,
       "transfer": 12864
-    },
-    {
-      "file": "locales\\locales.json",
-      "ext": ".json",
-      "bytes": 12726,
-      "transfer": 4473
     },
     {
       "file": "assets\\VO\\en\\joinAna.m4a",
@@ -577,14 +577,44 @@
     {
       "file": "locales\\locales.js",
       "ext": ".js",
-      "bytes": 12301,
-      "transfer": 4519
+      "bytes": 12454,
+      "transfer": 4561
     },
     {
       "file": "js\\i18n.js",
       "ext": ".js",
       "bytes": 10241,
       "transfer": 3718
+    },
+    {
+      "file": "assets\\VO\\en\\callJatin.m4a",
+      "ext": ".m4a",
+      "bytes": 7801,
+      "transfer": 7801
+    },
+    {
+      "file": "assets\\VO\\en\\callTarun.m4a",
+      "ext": ".m4a",
+      "bytes": 7780,
+      "transfer": 7780
+    },
+    {
+      "file": "assets\\VO\\en\\callRishi.m4a",
+      "ext": ".m4a",
+      "bytes": 7642,
+      "transfer": 7642
+    },
+    {
+      "file": "assets\\VO\\en\\callKaran.m4a",
+      "ext": ".m4a",
+      "bytes": 7398,
+      "transfer": 7398
+    },
+    {
+      "file": "assets\\VO\\en\\callAman.m4a",
+      "ext": ".m4a",
+      "bytes": 6967,
+      "transfer": 6967
     },
     {
       "file": "assets\\fonts\\OFL-barlow-condensed.txt",
@@ -595,8 +625,8 @@
     {
       "file": "locales\\voice.js",
       "ext": ".js",
-      "bytes": 5188,
-      "transfer": 2113
+      "bytes": 5481,
+      "transfer": 2203
     },
     {
       "file": "assets\\fonts\\OFL-dm-sans.txt",

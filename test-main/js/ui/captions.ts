@@ -12,6 +12,8 @@ export interface Line {
   key: string;
   /** A person's name shown as the speaker instead (names are data, not text keys). */
   who?: string;
+  /** Voice only: the words are already on screen, so no caption box repeats them (the line still takes its turn). */
+  quiet?: boolean;
 }
 
 export interface SpeechHooks {
@@ -97,6 +99,7 @@ export class Captions {
     const body = h('span', { class: 'caption__text' });
     words.forEach((w, i) => { if (i) body.append(' '); body.append(w); });
     const node = h('p', { class: 'caption', 'data-key': line.key }, who ? h('span', { class: 'caption__who', text: who }) : null, body);
+    if (line.quiet) node.hidden = true;
     this.el.appendChild(node);
     if (!isReduced()) gsap.fromTo(node, { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.25, ease: 'power3.out' });
     const audio = this.speech.play(line.key);

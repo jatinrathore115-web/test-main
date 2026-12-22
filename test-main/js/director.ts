@@ -382,16 +382,24 @@ export class Director {
         break;
       }
       case 'target': {
+        const call = this.nameCall(s);
         if (prev.phase === 'plan') {
-          // the plan's lines give way to the shot
-          if (s.edgeIndex === 0 && s.missionIndex === 0 && !this.firedOnce) this.say({ speaker: 'spkBase', key: 'voFireFirst' }, true);
-          else this.captions.clear();
+          // the plan's lines give way to the shot (the diver's name first, then the first-shot coaching)
+          if (s.edgeIndex === 0 && s.missionIndex === 0 && !this.firedOnce) {
+            if (call) this.say(call, true);
+            this.say({ speaker: 'spkBase', key: 'voFireFirst' }, !call);
+          } else {
+            this.captions.clear();
+            if (call) this.say(call);
+          }
           this.audio.play('spoolWind');
           this.audio.play('pinLock');
           this.announce(T('a11yLoaded', { n: s.loaded, target: targetLabel(r, s.edgeIndex) }));
         }
         if (prev.phase === 'slide') this.afterLeg(s, prev);
         if (prev.phase === 'slide' && r.edges[s.edgeIndex].to === 0) this.say({ speaker: 'spkBase', key: 'voLastLeg' });
+        // after the last diver's line (queued, never over it), the Lighthouse calls out who to reach next
+        if (call && (prev.phase === 'slide' || prev.phase === 'title')) this.say(call);
         if (prev.phase === 'title') { this.stage.restoreProgress(s); this.map.restoreProgress(s); }
         this.audio.setMusic('play');
         const stage = this.stage;
@@ -605,6 +613,17 @@ export class Director {
     if (!this.voiceClip) return;
     try { this.voiceClip.pause(); } catch { /* already stopped */ }
     this.voiceClip = null;
+  }
+
+  /**
+   * The Lighthouse calling the diver this rope must reach ("Reach Tarun!"), so players hear each name as well as
+   * read it. Voice only (the name is on the HUD); none for a relay or Base, with sound off, or without a recording.
+   */
+  private nameCall(s: Readonly<GameState>): Line | null {
+    const post = this.route.posts[this.route.edges[s.edgeIndex].to];
+    if (post.kind !== 'diver' || !post.name || !this.ctrl.state.settings.sound) return null;
+    const key = `call${post.name}`;
+    return I18n.voice(key) ? { speaker: 'spkBase', key, quiet: true } : null;
   }
 
   /** Whether the player has fired a rope yet this run (the first shot is coached). */

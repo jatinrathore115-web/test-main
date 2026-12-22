@@ -17,6 +17,51 @@
   "hash": "0ec60c69ea",
   "voice": "af_heart"
  },
+ "callAman": {
+  "seconds": 0.928,
+  "words": [
+   0.06,
+   0.46
+  ],
+  "hash": "ca66a15ec9",
+  "voice": "af_heart"
+ },
+ "callJatin": {
+  "seconds": 1.043,
+  "words": [
+   0.06,
+   0.48
+  ],
+  "hash": "44c6d2049c",
+  "voice": "af_heart"
+ },
+ "callKaran": {
+  "seconds": 1.004,
+  "words": [
+   0.06,
+   0.47
+  ],
+  "hash": "7f09d7c2d1",
+  "voice": "af_heart"
+ },
+ "callRishi": {
+  "seconds": 1.012,
+  "words": [
+   0.06,
+   0.47
+  ],
+  "hash": "b4a7ce5223",
+  "voice": "af_heart"
+ },
+ "callTarun": {
+  "seconds": 1.047,
+  "words": [
+   0.06,
+   0.49
+  ],
+  "hash": "b6632147cc",
+  "voice": "af_heart"
+ },
  "finaleLine": {
   "seconds": 2.05,
   "words": [

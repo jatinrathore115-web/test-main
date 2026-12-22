@@ -15,7 +15,7 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -48,7 +48,7 @@ for (const [key, spec] of Object.entries(cast.lines)) {
 if (!jobs.length) { console.log('VO: every line is up to date.'); process.exit(0); }
 
 const require = createRequire(join(HERE, 'package.json'));
-const { KokoroTTS } = await import(require.resolve('kokoro-js'));
+const { KokoroTTS } = await import(pathToFileURL(require.resolve('kokoro-js')).href); // a file URL, so Windows paths load too
 console.log(`VO: loading ${cast.model} (${cast.dtype}) …`);
 const tts = await KokoroTTS.from_pretrained(cast.model, { dtype: cast.dtype, device: 'cpu' });
 mkdirSync(OUT, { recursive: true });
@@ -63,8 +63,7 @@ for (const j of jobs) {
   pcm = level(pcm);
   const wav = join(tmp, `${j.key}.wav`);
   writeFileSync(wav, wavBytes(pcm, sr));
-  // AAC-LC in an MP4 audio container: the one format every target browser decodes.
-  execFileSync('afconvert', ['-f', 'm4af', '-d', 'aac', '-b', '48000', '-q', '127', wav, j.file]);
+  encodeAac(wav, j.file);
   const seconds = +(pcm.length / sr).toFixed(3);
   const words = wordStarts(pcm, sr, j.caption);
   timings[j.key] = { seconds, words, hash: j.hash, voice: j.voice };
@@ -76,6 +75,19 @@ writeFileSync(TIMINGS, JSON.stringify(sorted, null, 1) + '\n');
 console.log(`VO: ${jobs.length} line(s) recorded into assets/VO/en/. Now run: npm run locales`);
 
 // ---------------------------------------------------------------- audio helpers
+/**
+ * AAC-LC at 48 kbps in an MP4 audio container: the one format every target browser decodes. macOS afconvert where
+ * it exists; elsewhere ffmpeg (on the PATH, or named by the VO_FFMPEG environment variable).
+ */
+function encodeAac(wav, out) {
+  if (process.platform === 'darwin' && !process.env.VO_FFMPEG) {
+    execFileSync('afconvert', ['-f', 'm4af', '-d', 'aac', '-b', '48000', '-q', '127', wav, out]);
+    return;
+  }
+  const ffmpeg = process.env.VO_FFMPEG || 'ffmpeg';
+  execFileSync(ffmpeg, ['-y', '-loglevel', 'error', '-i', wav, '-c:a', 'aac', '-b:a', '48k', '-movflags', '+faststart', out]);
+}
+
 /** Keep 60 ms before the first sound and 120 ms after the last. */
 function trim(x, sr) {
   const thr = 0.01;
