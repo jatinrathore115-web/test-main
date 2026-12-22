@@ -241,7 +241,7 @@ test.describe('tide', () => {
     await waitPhase(page, /tideFail|retry/);
     await play(page, [], (s) => s.phase === 'retry');
     expect((await state(page)).failure).toBe('tideBase');
-    await expect(tid(page, 'tide-title')).toContainText(/gate closed/i);
+    await expect(tid(page, 'tide-title')).toContainText(/before everyone got home/i);
   });
 });
 
@@ -313,7 +313,13 @@ for (const [w, h] of VIEWPORTS) {
     const page = await ctx.newPage();
     await boot(page, 'tier=low');
     await play(page, [], (s) => s.phase === 'plan');
-    await page.waitForTimeout(600);
+    // the plan opens with a short reveal (the chart draws, then the keypad slides in): measure once it has settled
+    await expect.poll(async () => {
+      const a = await tid(page, 'entry').first().boundingBox();
+      await page.waitForTimeout(250);
+      const b = await tid(page, 'entry').first().boundingBox();
+      return !!a && !!b && Math.abs(a.x - b.x) < 0.5 && Math.abs(a.y - b.y) < 0.5;
+    }, { timeout: 15_000 }).toBe(true);
     const boxes = async (ids: string[]) => Promise.all(ids.map(async (id) => ({ id, b: await tid(page, id).first().boundingBox({ timeout: 1000 }).catch(() => null) })));
     const inside = (list: { id: string; b: Box | null }[], need: string[]) => {
       for (const id of need) {
