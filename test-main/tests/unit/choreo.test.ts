@@ -20,7 +20,7 @@ describe('rope slider choreography', () => {
     });
   }
   it('a lone first crossing is short and a joiner adds the join beat', () => {
-    const solo = planRide(50, ['op'], 'Avi');
+    const solo = planRide(50, ['op'], 'Jatin');
     expect(solo.riders.length).toBe(1);
     expect(solo.joinAt).toBe(solo.allLanded);
     expect(solo.total).toBeGreaterThan(solo.allLanded);

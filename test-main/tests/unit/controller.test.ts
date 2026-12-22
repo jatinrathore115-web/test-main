@@ -135,8 +135,8 @@ describe('controller flow', () => {
       joined.push(c.state.joined);
     }
     expect(seen).toEqual([49, 45, 39, 30, 24, 21, 16, 0]);
-    expect(joined).toEqual(['Avi', null, 'Bea', 'Jay', null, 'Uma', 'Kai', null]);
-    expect(c.state.collectedIds).toEqual(['Avi', 'Bea', 'Jay', 'Uma', 'Kai']);
+    expect(joined).toEqual(['Jatin', null, 'Karan', 'Tarun', null, 'Aman', 'Rishi', null]);
+    expect(c.state.collectedIds).toEqual(['Jatin', 'Karan', 'Tarun', 'Aman', 'Rishi']);
     expect(c.state.earned).toBe(3);
     expect(c.state.progress.best['palm-ridge']).toEqual({ stars: 3, misses: 0 });
   });
@@ -153,7 +153,7 @@ describe('controller flow', () => {
     c.dispatch({ type: 'SLIDE_DONE', token: tok }); // stale: the slide has its own token
     expect(c.state.phase).toBe('slide');
     c.dispatch({ type: 'SLIDE_DONE', token: c.state.token });
-    expect(c.state.collectedIds).toEqual(['Avi']);
+    expect(c.state.collectedIds).toEqual(['Jatin']);
     expect(c.state.remaining).toBe(49);
   });
 
@@ -216,7 +216,7 @@ describe('controller flow', () => {
     c.dispatch({ type: 'KEY', digit: 5 });
     expect(c.state.phase).toBe('tideFail');
     expect(c.state.failure?.kind).toBe('tideIsland');
-    expect(c.state.failure?.name).toBe('Avi');
+    expect(c.state.failure?.name).toBe('Jatin');
     expect(c.state.misses).toBe(0);
     c.dispatch({ type: 'TIDE_DONE', token: c.state.token });
     expect(c.state.phase).toBe('retry');
@@ -257,7 +257,7 @@ describe('controller flow', () => {
     h.time.advance(500); // travel: the clock is frozen
     c.dispatch({ type: 'LATCH', token: c.state.token });
     c.dispatch({ type: 'SLIDE_DONE', token: c.state.token });
-    expect(c.state.collectedIds).toEqual(['Avi']);
+    expect(c.state.collectedIds).toEqual(['Jatin']);
     expect(c.clock.elapsed()).toBeCloseTo(89.9, 3);
   });
 
@@ -325,7 +325,7 @@ describe('saves', () => {
     const a = make(store);
     toPlan(a.c);
     enter(a.c, 54);
-    leg(a.c); // Avi secured
+    leg(a.c); // Jatin secured
     a.time.advance(4);
     a.c.dispatch({ type: 'FIRE' });
     a.c.dispatch({ type: 'LATCH', token: a.c.state.token }); // mid-slide: deducted in memory, then reload
@@ -337,13 +337,13 @@ describe('saves', () => {
     expect(b.c.state.phase).toBe('target');
     expect(b.c.state.edgeIndex).toBe(1);
     expect(b.c.state.remaining).toBe(49);
-    expect(b.c.state.collectedIds).toEqual(['Avi']);
+    expect(b.c.state.collectedIds).toEqual(['Jatin']);
     expect(b.c.clock.elapsed()).toBeCloseTo(4);
     b.c.dispatch({ type: 'RESUME' });
     b.c.settled();
     while (phaseOf(b.c) === 'target') leg(b.c);
     expect(b.c.state.phase).toBe('success');
-    expect(b.c.state.collectedIds).toEqual(['Avi', 'Bea', 'Jay', 'Uma', 'Kai']);
+    expect(b.c.state.collectedIds).toEqual(['Jatin', 'Karan', 'Tarun', 'Aman', 'Rishi']);
   });
 
   it('a failing shot is saved as a miss at the retry point, so a reload cannot erase it', () => {
@@ -371,7 +371,7 @@ describe('saves', () => {
     expect(r.file.checkpoint).toBeNull();
     const tampered = { v: SAVE_VERSION, settings: {}, progress: {}, checkpoint: {
       missionIndex: 0, mode: 'campaign', attemptId: 1, phase: 'target', edgeIndex: 2, entered: '', loaded: 54, remaining: 49,
-      collectedIds: ['Avi'], elapsedActive: 3, misses: 0, revealedEdges: [], untimed: false, lastEntry: 54, failKind: null } };
+      collectedIds: ['Jatin'], elapsedActive: 3, misses: 0, revealedEdges: [], untimed: false, lastEntry: 54, failKind: null } };
     expect(parseSave(JSON.stringify(tampered), routes).file.checkpoint).toBeNull();
     const c = new GameController({ routes, teaching, store: memoryStore('garbage') });
     expect(c.state.saveCorrupt).toBe(true);

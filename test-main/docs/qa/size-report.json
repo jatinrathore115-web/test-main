@@ -1,19 +1,19 @@
 {
   "root": "dist",
-  "generated": "2026-12-22T05:42:07.029Z",
+  "generated": "2026-12-22T06:28:05.742Z",
   "total": {
-    "bytes": 15118946,
-    "transfer": 12574891
+    "bytes": 15118909,
+    "transfer": 12574880
   },
   "web": {
-    "bytes": 8103944,
-    "transfer": 7314113
+    "bytes": 8103898,
+    "transfer": 7314093
   },
   "byExt": {
     ".js": {
       "files": 5,
-      "bytes": 8066253,
-      "transfer": 5558103
+      "bytes": 8066207,
+      "transfer": 5558086
     },
     ".webp": {
       "files": 16,
@@ -37,8 +37,8 @@
     },
     ".json": {
       "files": 1,
-      "bytes": 11009,
-      "transfer": 3932
+      "bytes": 11018,
+      "transfer": 3938
     },
     ".txt": {
       "files": 2,
@@ -80,14 +80,14 @@
     {
       "file": "js\\data\\crew-sprites.js",
       "ext": ".js",
-      "bytes": 7015002,
-      "transfer": 5260778
+      "bytes": 7015011,
+      "transfer": 5260787
     },
     {
       "file": "js\\game.js",
       "ext": ".js",
-      "bytes": 1023170,
-      "transfer": 286864
+      "bytes": 1023206,
+      "transfer": 286867
     },
     {
       "file": "assets\\images\\sprites\\Rio.webp",
@@ -108,19 +108,19 @@
       "transfer": 340372
     },
     {
-      "file": "assets\\images\\sprites\\Uma.webp",
+      "file": "assets\\images\\sprites\\Aman.webp",
       "ext": ".webp",
       "bytes": 339914,
       "transfer": 339914
     },
     {
-      "file": "assets\\images\\sprites\\Bea.webp",
+      "file": "assets\\images\\sprites\\Karan.webp",
       "ext": ".webp",
       "bytes": 336772,
       "transfer": 336772
     },
     {
-      "file": "assets\\images\\sprites\\Avi.webp",
+      "file": "assets\\images\\sprites\\Jatin.webp",
       "ext": ".webp",
       "bytes": 335266,
       "transfer": 335266
@@ -138,7 +138,7 @@
       "transfer": 328370
     },
     {
-      "file": "assets\\images\\sprites\\Jay.webp",
+      "file": "assets\\images\\sprites\\Tarun.webp",
       "ext": ".webp",
       "bytes": 327874,
       "transfer": 327874
@@ -150,7 +150,7 @@
       "transfer": 324642
     },
     {
-      "file": "assets\\images\\sprites\\Kai.webp",
+      "file": "assets\\images\\sprites\\Rishi.webp",
       "ext": ".webp",
       "bytes": 324074,
       "transfer": 324074
@@ -480,7 +480,7 @@
       "transfer": 18613
     },
     {
-      "file": "assets\\VO\\en\\joinUma.m4a",
+      "file": "assets\\VO\\en\\joinAman.m4a",
       "ext": ".m4a",
       "bytes": 18445,
       "transfer": 18445
@@ -582,7 +582,7 @@
       "transfer": 16173
     },
     {
-      "file": "assets\\VO\\en\\joinJay.m4a",
+      "file": "assets\\VO\\en\\joinTarun.m4a",
       "ext": ".m4a",
       "bytes": 15926,
       "transfer": 15926
@@ -606,7 +606,7 @@
       "transfer": 15164
     },
     {
-      "file": "assets\\VO\\en\\joinBea.m4a",
+      "file": "assets\\VO\\en\\joinKaran.m4a",
       "ext": ".m4a",
       "bytes": 14890,
       "transfer": 14890
@@ -660,7 +660,7 @@
       "transfer": 13382
     },
     {
-      "file": "assets\\VO\\en\\joinAvi.m4a",
+      "file": "assets\\VO\\en\\joinJatin.m4a",
       "ext": ".m4a",
       "bytes": 13059,
       "transfer": 13059
@@ -672,7 +672,7 @@
       "transfer": 13057
     },
     {
-      "file": "assets\\VO\\en\\joinKai.m4a",
+      "file": "assets\\VO\\en\\joinRishi.m4a",
       "ext": ".m4a",
       "bytes": 12864,
       "transfer": 12864
@@ -686,14 +686,14 @@
     {
       "file": "locales\\locales.json",
       "ext": ".json",
-      "bytes": 11009,
-      "transfer": 3932
+      "bytes": 11018,
+      "transfer": 3938
     },
     {
       "file": "locales\\locales.js",
       "ext": ".js",
-      "bytes": 10654,
-      "transfer": 3980
+      "bytes": 10663,
+      "transfer": 3985
     },
     {
       "file": "js\\i18n.js",
@@ -704,8 +704,8 @@
     {
       "file": "locales\\voice.js",
       "ext": ".js",
-      "bytes": 7186,
-      "transfer": 2763
+      "bytes": 7086,
+      "transfer": 2729
     },
     {
       "file": "assets\\fonts\\OFL-barlow-condensed.txt",

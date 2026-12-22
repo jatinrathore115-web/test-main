@@ -67,8 +67,8 @@ describe('logic review regressions', () => {
     const { c } = make(store, time);
     toPlan(c);
     load(c, 54);
-    leg(c); // Avi joins
-    expect(c.state.collectedIds).toEqual(['Avi']);
+    leg(c); // Jatin joins
+    expect(c.state.collectedIds).toEqual(['Jatin']);
     const landed = c.state.elapsedActive;
     time.advance(40);
     c.tick();
@@ -76,7 +76,7 @@ describe('logic review regressions', () => {
     const c2 = new GameController({ routes, teaching, store, now: time.now });
     c2.dispatch({ type: 'BOOTED' });
     c2.dispatch({ type: 'CONTINUE' });
-    expect(c2.state.collectedIds).toEqual(['Avi']);
+    expect(c2.state.collectedIds).toEqual(['Jatin']);
     expect(c2.state.elapsedActive).toBeCloseTo(landed + 40, 3);
   });
 
@@ -86,12 +86,12 @@ describe('logic review regressions', () => {
     const { c } = make(store, time);
     toPlan(c);
     load(c, 54);
-    leg(c); // Avi joins; Bea is next
+    leg(c); // Jatin joins; Karan is next
     time.advance(200);
     c.tick();
     expect(c.state.phase).toBe('tideFail');
     const live = c.state.failure?.name;
-    expect(live).not.toBe('Avi');
+    expect(live).not.toBe('Jatin');
     const c2 = new GameController({ routes, teaching, store, now: time.now });
     c2.dispatch({ type: 'BOOTED' });
     c2.dispatch({ type: 'CONTINUE' });

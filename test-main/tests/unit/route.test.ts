@@ -36,7 +36,7 @@ describe('ordered edge arrays', () => {
     }
   });
   it('pickups are five distinct people in route order with strictly increasing deadlines', () => {
-    expect(palm.pickups.map((p) => p.name)).toEqual(['Avi', 'Bea', 'Jay', 'Uma', 'Kai']);
+    expect(palm.pickups.map((p) => p.name)).toEqual(['Jatin', 'Karan', 'Tarun', 'Aman', 'Rishi']);
     expect(kite.pickups.map((p) => p.name)).toEqual(['Nia', 'Leo', 'Zia', 'Ash', 'Mia']);
     expect(twin.pickups.map((p) => p.name)).toEqual(['Rio', 'Ira', 'Max', 'Ana', 'Tej']);
     for (const r of routes) {
@@ -63,8 +63,8 @@ describe('validation', () => {
   it('rejects a duplicate Base', () => expect(bad({ points: [...base.points, base.points[0]], occupants: [...base.occupants, 'base'] })).toThrow(RouteError));
   it('rejects non-integer lengths', () => expect(bad({ points: [[16, 11], [16, 6], [12, 6], [12, 0], [3, 0], [3, 6], [0, 6], [1, 11]] })).toThrow(/non-integer/));
   it('rejects self-intersection', () => expect(bad({ points: [[16, 11], [16, 6], [12, 6], [12, 0], [3, 0], [3, 6], [20, 6], [0, 11]] })).toThrow(RouteError));
-  it('rejects repeated names', () => expect(bad({ occupants: ['base', 'Avi', 'relay', 'Avi', 'Jay', 'relay', 'Uma', 'Kai'] })).toThrow(/unique/));
-  it('rejects the wrong number of pickups', () => expect(bad({ occupants: ['base', 'Avi', 'relay', 'relay', 'Jay', 'relay', 'Uma', 'Kai'] })).toThrow(/five/));
+  it('rejects repeated names', () => expect(bad({ occupants: ['base', 'Jatin', 'relay', 'Jatin', 'Tarun', 'relay', 'Aman', 'Rishi'] })).toThrow(/unique/));
+  it('rejects the wrong number of pickups', () => expect(bad({ occupants: ['base', 'Jatin', 'relay', 'relay', 'Tarun', 'relay', 'Aman', 'Rishi'] })).toThrow(/five/));
   it('rejects non-increasing deadlines', () => expect(bad({ deadlinesSec: [90, 90, 120, 135, 150, 165] })).toThrow(/increase/));
   it('rejects a guide that is an outside edge or not interior', () => {
     expect(bad({ guides: [[1, 2]] })).toThrow(/outside edge/);
@@ -93,12 +93,12 @@ describe('rope legs', () => {
     }
   });
   it('an empty spool exactly at an intermediate post still completes that post', () => {
-    // Palm Ridge: loading 5 reaches Avi with zero left; the next leg is an empty reel.
+    // Palm Ridge: loading 5 reaches Jatin with zero left; the next leg is an empty reel.
     const first = planShot(palm, 0, 5);
     expect(first.outcome).toBe('ok');
     expect(first.after).toBe(0);
     const run = simulateRun(palm, 5);
-    expect(run.pickups).toEqual(['Avi']);
+    expect(run.pickups).toEqual(['Jatin']);
     expect(run.failedLeg).toBe(1);
     expect(run.outcome).toBe('empty');
   });

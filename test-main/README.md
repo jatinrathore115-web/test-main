@@ -73,7 +73,7 @@ tests/                unit/ (Vitest) and e2e/ (Playwright)
 ## Change a deadline
 
 Deadlines live in `js/data/missions.json`, one array per mission, in seconds of active play: five islands in pickup
-order, then the Base gate. To give Palm Ridge's third island (Jay) 15 more seconds:
+order, then the Base gate. To give Palm Ridge's third island (Tarun) 15 more seconds:
 
 ```json
 "deadlinesSec": [90, 105, 135, 140, 150, 165]

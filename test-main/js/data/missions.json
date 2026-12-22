@@ -2,7 +2,7 @@
   {
     "id": "palm-ridge", "name": "Palm Ridge",
     "points": [[16,11],[16,6],[12,6],[12,0],[3,0],[3,6],[0,6],[0,11]],
-    "occupants": ["base","Avi","relay","Bea","Jay","relay","Uma","Kai"],
+    "occupants": ["base","Jatin","relay","Karan","Tarun","relay","Aman","Rishi"],
     "hiddenEdges": [7], "guides": [[2,5]],
     "deadlinesSec": [90,105,120,135,150,165]
   },
