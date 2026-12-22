@@ -316,7 +316,10 @@ button { font: inherit; color: inherit; }
 
 /* ---------------------------------------------------------------- chart SVG */
 .chart-svg text { font-family: var(--font-ui); font-weight: 700; fill: var(--white); font-variant-numeric: tabular-nums; }
-.c-route { fill: none; stroke: var(--white); stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
+/* The rope route is image-filled polygons (js/ui/rope.ts): no stroke, so no white line shows round or under it. */
+.c-route, .c-route polygon, .rope, .rope polygon { stroke: none; pointer-events: none; }
+/* the gameplay HUD minimap keeps the original white route line */
+.c-route-line { fill: none; stroke: var(--white); stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
 .c-fill { fill: rgba(9, 40, 58, 0.55); }
 .c-guide { stroke: rgba(205, 226, 230, 0.65); stroke-width: 2; stroke-dasharray: 7 6; fill: none; }
 .c-guide-chip rect { fill: rgba(80, 113, 124, 0.7); }

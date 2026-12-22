@@ -51,7 +51,7 @@ export class Hud {
       miniBtn, this.eq,
       h('div', { class: 'hud__actions' }, this.speed, this.fire));
     parent.appendChild(this.el);
-    this.mini = new Chart(miniBtn, { compact: true });
+    this.mini = new Chart(miniBtn, { compact: true, rope: false }); // gameplay HUD: unchanged white route
   }
 
   setMission(route: Route): void {

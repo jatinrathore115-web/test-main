@@ -8,6 +8,7 @@ import { formatClock } from '../game/tide';
 import { Chart } from './chart';
 import { clear, h, icon, onAction, s, Scope, setText } from './dom';
 import { enter, gsap, isReduced, slideIn } from './motion';
+import { drawRope } from './rope';
 
 export type DeskMode = 'survey' | 'plan' | 'fail' | 'retry' | 'success' | 'inspect' | 'map' | 'brief';
 
@@ -99,13 +100,15 @@ export class Desk {
   }
 
   private legend(): HTMLElement {
+    // the rope sample is the same image-based rope the chart draws, so the key matches the route exactly
+    const ropeSample = (el: SVGSVGElement) => { drawRope(el, el, [[-13, 0], [13, 0]], 6, false); return el; };
     const item = (glyph: SVGElement, key: string) => h('span', { class: 'legend__item' }, glyph, h('span', { 'data-i18n': key, text: T(key) }));
     const svg = (...kids: SVGElement[]) => s('svg', { viewBox: '-14 -14 28 28', 'aria-hidden': 'true' }, ...kids);
     return h('div', { class: 'legend', 'aria-hidden': 'true' },
       item(svg(s('rect', { x: -12, y: -12, width: 24, height: 24, rx: 6, fill: '#FFBF47' }), s('path', { d: 'M-5 -8h2v16h-2z M-3 -8h9l-3 4 3 4h-9z', fill: '#09283A' })), 'legendBase'),
       item(svg(s('circle', { r: 11, fill: '#F7FBF7', stroke: '#09283A', 'stroke-width': 2 }), s('text', { 'text-anchor': 'middle', 'dominant-baseline': 'central', fill: '#09283A', style: 'font-size:12px;font-weight:700', text: '1' })), 'legendDiver'),
       item(svg(s('rect', { x: -7, y: -7, width: 14, height: 14, fill: '#09283A', stroke: '#72E1CF', 'stroke-width': 2.5, transform: 'rotate(45)' }), s('circle', { r: 2, fill: '#72E1CF' })), 'legendRelay'),
-      item(svg(s('line', { x1: -13, y1: 0, x2: 13, y2: 0, stroke: '#F7FBF7', 'stroke-width': 4, 'stroke-linecap': 'round' })), 'legendRoute'),
+      item(ropeSample(svg()), 'legendRoute'),
       item(svg(s('line', { x1: -13, y1: 0, x2: 13, y2: 0, stroke: '#9fb8bf', 'stroke-width': 2, 'stroke-dasharray': '4 3' })), 'legendGuide'),
     );
   }

@@ -7,6 +7,7 @@ import { relationWorking, sumText, type Teaching } from '../game/teaching';
 import { Chart } from './chart';
 import { starRow } from './desk';
 import { clear, h, icon, onAction, s, Scope } from './dom';
+import { drawRope } from './rope';
 import { countTo, drawPath, EASE, enter, fadeIn, gsap, isReduced, popIn, pulse, shake, toast as toastAnim } from './motion';
 
 // ------------------------------------------------------------------ title
@@ -218,6 +219,8 @@ export class SkipButton {
 // length pulses and joins the sum, and every step change cross-fades the side panel with a short stagger. Under
 // reduced motion every tween has zero duration and the idle loops never start: same states, no movement.
 const TRACE_SPEED = 8; // chart units per second while tracing
+const PRACTICE_ROPE = 0.095; // rope thickness in practice-chart units (about 8.5 px on a full-HD screen)
+let practiceSeq = 0;
 
 export class Practice {
   readonly el: HTMLElement;
@@ -231,6 +234,8 @@ export class Practice {
   private onRider: ((u: number) => void) | null = null;
   private labels: SVGTextElement[] = [];
   private outline!: SVGPolygonElement;
+  private rope!: SVGGElement;
+  private ropeReveal!: SVGPolygonElement;
   private hint: SVGPolygonElement | null = null;
   private leaving = false;
 
@@ -261,8 +266,18 @@ export class Practice {
   private drawShape(): void {
     const c = this.corners;
     const poly = c.map((p) => p.join(',')).join(' ');
-    this.outline = s('polygon', { class: 'pr-outline', points: poly, fill: 'rgba(9,40,58,0.55)', stroke: '#F7FBF7', 'stroke-width': 0.07, 'stroke-linejoin': 'round' });
+    // The outline keeps only its fill; the route itself is the supplied rope image (js/ui/rope.ts), revealed by a
+    // mask whose stroke is drawn along the same path the white outline used to draw along.
+    this.outline = s('polygon', { class: 'pr-outline', points: poly, fill: 'rgba(9,40,58,0.55)', stroke: 'none' });
     this.svg.appendChild(this.outline);
+    const ropeLayer = s('g', { class: 'pr-rope-layer' });
+    this.svg.appendChild(ropeLayer);
+    this.rope = drawRope(this.svg, ropeLayer, c, PRACTICE_ROPE, true, 'pr-rope');
+    const maskId = `pr-rope-mask-${++practiceSeq}`;
+    this.ropeReveal = s('polygon', { points: poly, fill: 'none', stroke: '#fff', 'stroke-width': PRACTICE_ROPE * 3, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' });
+    (this.svg.querySelector(':scope > defs') as SVGDefsElement).appendChild(
+      s('mask', { id: maskId, maskUnits: 'userSpaceOnUse', x: -2, y: -2, width: 10, height: 8 }, this.ropeReveal));
+    this.rope.setAttribute('mask', `url(#${maskId})`);
     this.svg.appendChild(s('line', { class: 'pr-guide', x1: 2, y1: 0, x2: 2, y2: 2, stroke: '#9fb8bf', 'stroke-width': 0.04, 'stroke-dasharray': '0.14 0.12' }));
     this.svg.appendChild(s('g', { class: 'pr-guide-chip', transform: 'translate(2 1)' }, s('rect', { x: -0.28, y: -0.22, width: 0.56, height: 0.44, rx: 0.08, fill: 'rgba(80,113,124,0.8)' }),
       s('text', { 'text-anchor': 'middle', 'dominant-baseline': 'central', style: 'font-size:0.34px;font-weight:700', fill: '#e6f0f2', text: '2' })));
@@ -291,13 +306,14 @@ export class Practice {
     const tl = this.track(gsap.timeline());
     tl.add(fadeIn(this.el, { duration: isReduced() ? 0 : 0.3 }), 0);
     tl.add(gsap.fromTo(this.card, { opacity: 0, y: 24, scale: 0.97 }, { opacity: 1, y: 0, scale: 1, duration: isReduced() ? 0 : 0.5, ease: EASE.OUT }), 0.05);
-    tl.add(drawPath(this.outline, { duration: isReduced() ? 0 : 0.7, ease: 'power2.inOut' }), 0.2);
+    tl.add(drawPath(this.ropeReveal, { duration: isReduced() ? 0 : 0.7, ease: 'power2.inOut' }), 0.2);
     tl.add(gsap.fromTo(this.outline, { fillOpacity: 0 }, { fillOpacity: 1, duration: isReduced() ? 0 : 0.6, ease: EASE.OUT }), 0.2);
     tl.add(popIn(this.labels, { stagger: isReduced() ? 0 : 0.07 }), 0.55);
     tl.add(fadeIn(q('.pr-guide'), { duration: isReduced() ? 0 : 0.4 }), 0.85);
     tl.add(popIn(q('.pr-guide-chip')), 0.95);
     tl.add(gsap.fromTo(q('.pr-base__flag'), { opacity: 0, y: -0.9 }, { opacity: 1, y: 0, duration: isReduced() ? 0 : 0.55, ease: 'bounce.out' }), 1.0);
-    tl.add(() => { gsap.set(this.outline, { clearProps: 'strokeDasharray,strokeDashoffset' }); this.breathe(); });
+    // revealed in full: drop the mask so the rope is plain image-filled shapes from here on
+    tl.add(() => { this.rope.removeAttribute('mask'); this.breathe(); });
   }
 
   /** A soft amber glow that rises and falls round the outside until the player taps an edge. */

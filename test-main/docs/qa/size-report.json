@@ -1,24 +1,29 @@
 {
   "root": "dist",
-  "generated": "2026-12-22T06:28:05.742Z",
+  "generated": "2026-12-22T08:49:09.249Z",
   "total": {
-    "bytes": 15118909,
-    "transfer": 12574880
+    "bytes": 15187381,
+    "transfer": 12642099
   },
   "web": {
-    "bytes": 8103898,
-    "transfer": 7314093
+    "bytes": 8172370,
+    "transfer": 7381312
   },
   "byExt": {
     ".js": {
       "files": 5,
-      "bytes": 8066207,
-      "transfer": 5558086
+      "bytes": 8068208,
+      "transfer": 5558890
     },
     ".webp": {
       "files": 16,
       "bytes": 5260708,
       "transfer": 5260708
+    },
+    ".png": {
+      "files": 1,
+      "bytes": 66388,
+      "transfer": 66388
     },
     ".m4a": {
       "files": 79,
@@ -27,8 +32,8 @@
     },
     ".css": {
       "files": 1,
-      "bytes": 25370,
-      "transfer": 6265
+      "bytes": 25453,
+      "transfer": 6292
     },
     ".woff2": {
       "files": 3,
@@ -86,8 +91,8 @@
     {
       "file": "js\\game.js",
       "ext": ".js",
-      "bytes": 1023206,
-      "transfer": 286867
+      "bytes": 1025207,
+      "transfer": 287671
     },
     {
       "file": "assets\\images\\sprites\\Rio.webp",
@@ -184,6 +189,12 @@
       "ext": ".webp",
       "bytes": 298616,
       "transfer": 298616
+    },
+    {
+      "file": "assets\\images\\rope\\rope-tile.png",
+      "ext": ".png",
+      "bytes": 66388,
+      "transfer": 66388
     },
     {
       "file": "assets\\VO\\en\\voBriefWho.m4a",
@@ -308,8 +319,8 @@
     {
       "file": "css\\game.css",
       "ext": ".css",
-      "bytes": 25370,
-      "transfer": 6265
+      "bytes": 25453,
+      "transfer": 6292
     },
     {
       "file": "assets\\VO\\en\\voNextKite.m4a",

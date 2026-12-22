@@ -7,6 +7,7 @@ import type { Route } from '../game/route';
 import type { ShotPlan } from '../game/rope';
 import { clear, s, Scope, SVG_NS } from './dom';
 import { drawPath, gsap, isReduced } from './motion';
+import { drawRope } from './rope';
 
 export interface ChartMapping {
   scale: number;
@@ -74,7 +75,7 @@ export class Chart {
   onEdgeTap: ((edgeIndex: number) => void) | null = null;
   onLayout: ((m: ChartMapping) => void) | null = null;
 
-  constructor(private host: HTMLElement, private opts: { compact?: boolean; label?: string } = {}) {
+  constructor(private host: HTMLElement, private opts: { compact?: boolean; label?: string; rope?: boolean } = {}) {
     this.svg = s('svg', { class: 'chart-svg', role: 'img', 'aria-hidden': 'true', focusable: 'false' });
     const mk = (cls: string) => this.svg.appendChild(s('g', { class: cls }));
     this.g = {
@@ -158,8 +159,11 @@ export class Chart {
       }
     }
 
-    // The outside route.
-    this.g.route.appendChild(s('polygon', { class: 'c-route', points: poly, style: compact ? 'stroke-width:3' : '' }));
+    // The outside route: the supplied rope image, repeated (never stretched) along each edge, through the exact
+    // projected post positions. About 8.5 px thick on a full-HD chart, scaled with the chart's label size.
+    // The gameplay minimap (rope: false) keeps its original thin white line.
+    if (this.opts.rope === false) this.g.route.appendChild(s('polygon', { class: 'c-route-line', points: poly, style: compact ? 'stroke-width:3' : '' }));
+    else drawRope(this.svg, this.g.route, pts, this.ropeWidth(), true, 'c-route');
 
     // Completed spans and the gold loop.
     const doneN = this.gold ? r.edges.length : Math.min(this.progress.done, r.edges.length);
@@ -216,6 +220,11 @@ export class Chart {
     if (!compact) this.placeLabels(markerBoxes);
     this.renderHits();
     this.positionRiders();
+  }
+
+  /** Visible rope thickness in px: 3 on the small recap charts, else 36 % of the label size, kept within 4.5–9. */
+  private ropeWidth(): number {
+    return this.opts.compact ? 3 : Math.max(4.5, Math.min(9, this.fs * 0.36));
   }
 
   private chip(x: number, y: number, text: string, cls: string): SVGGElement {
