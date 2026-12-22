@@ -1,1 +1,5 @@
-/test-main
+# The game lives in test-main/ (it has its own .gitignore for node_modules and test output).
+# Local browser-automation screenshots and logs.
+.playwright-mcp/
+# Vercel CLI link state.
+.vercel/
