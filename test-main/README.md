@@ -70,18 +70,22 @@ tools/                serve.py, start.command, sprites/build_atlas.py, i18n/buil
 tests/                unit/ (Vitest) and e2e/ (Playwright)
 ```
 
-## Change a deadline
+## Change the mission clock
 
-Deadlines live in `js/data/missions.json`, one array per mission, in seconds of active play: five islands in pickup
-order, then the Base gate. To give Palm Ridge's third island (Tarun) 15 more seconds:
+Each mission has one clock for the whole rescue, set in `js/data/missions.json` as `missionSec`: the seconds the
+player has, counted from the first Fire, to bring all five divers back to Base. The current values (Palm Ridge 165,
+Kite Point 185, Twin Steps 205) are placeholders. **The final lengths are PENDING real-world testing with children.**
 
 ```json
-"deadlinesSec": [90, 105, 135, 140, 150, 165]
+"missionSec": 165
 ```
 
-Rules, checked when the game loads (`js/game/route.ts`): exactly six numbers, strictly increasing. The clock only runs
-while the keypad or the Fire button can be used, so a deadline is "seconds of thinking and aiming", not wall time.
-Timeout wins at `elapsed >= deadline`. Run `npm test`. The unit tests rebuild every mission and fail on a bad table.
+The clock only runs while the Fire button can be used, so the time counts thinking and aiming, not cinematics. Time
+runs out at `elapsed >= missionSec`. The game checks the value when it loads (`js/game/route.ts`): it must be a
+positive number. Untimed mode and the Relaxed tide setting have no clock.
+
+For a playtest, add `?clock=<seconds>` to the address (any value from 30 to 900) to set the clock for every mission
+without a rebuild, for example `index.html?clock=240`. Run `npm test` after changing the file.
 
 ## Add a mission
 
@@ -95,7 +99,7 @@ Timeout wins at `elapsed >= deadline`. Run `npm test`. The unit tests rebuild ev
      "occupants": ["base", "Ira", "relay", "Max", "Ana", "Tej"],
      "hiddenEdges": [3],
      "guides": [],
-     "deadlinesSec": [90, 110, 130, 150, 170, 190]
+     "missionSec": 190
    }
    ```
 
@@ -109,7 +113,6 @@ Timeout wins at `elapsed >= deadline`. Run `npm test`. The unit tests rebuild ev
    - Posts must be at least 3 units apart.
 2. **Teaching notes** (`js/data/teaching.json`). Add an entry under the same id with:
    - `theme`: `palm`, `kite` or `twin`, which picks the island palette and layout style
-   - `surveyKey` and `goalKey`: locale keys for the survey cue and the goal line
    - `relations`: how each hidden edge follows from the others, e.g. `{"edge": 3, "from": "e1", "minus": []}`
    - `diagnosis`: wrong totals mapped to targeted hint keys
    - `ladderTitleKey`
