@@ -15,7 +15,6 @@ import { countTo, drawPath, EASE, enter, fadeIn, gsap, isReduced, popIn, pulse, 
 export interface TitleActions {
   start(): void;
   continue(): void;
-  newGame(): void;
   settings(): void;
   sound(): void;
 }
@@ -36,7 +35,6 @@ export class TitleScreen {
   readonly el: HTMLElement;
   private scope = new Scope();
   private primary: HTMLButtonElement;
-  private newBtn: HTMLButtonElement;
   private stars: HTMLElement;
   private notice: HTMLElement;
   private soundBtn: HTMLButtonElement;
@@ -46,9 +44,7 @@ export class TitleScreen {
 
   constructor(parent: HTMLElement, private actions: TitleActions) {
     this.primary = h('button', { class: 'btn btn--primary btn--hero', type: 'button', 'data-testid': 'start' });
-    this.newBtn = h('button', { class: 'btn btn--outline title__new', type: 'button', 'data-testid': 'new-game' }, T('btnNewGame'));
     onAction(this.scope, this.primary, () => (this.returning ? this.actions.continue() : this.actions.start()));
-    onAction(this.scope, this.newBtn, () => this.actions.newGame());
     this.soundBtn = h('button', { class: 'icon-btn title__icon', type: 'button', 'data-testid': 'sound' });
     const settings = h('button', { class: 'icon-btn title__icon', type: 'button', 'aria-label': T('btnSettings'), 'data-testid': 'settings' }, icon('gear'));
     onAction(this.scope, this.soundBtn, () => this.actions.sound());
@@ -66,7 +62,7 @@ export class TitleScreen {
         logo,
         h('p', { class: 'title__tagline', text: T('titleTagline') }),
         this.notice,
-        h('div', { class: 'title-screen__actions' }, this.primary, this.newBtn),
+        h('div', { class: 'title-screen__actions' }, this.primary),
         this.stars));
     parent.appendChild(this.el);
     // Any input restarts the idle countdown; after 4 s of nothing the main button starts to pulse.
@@ -80,8 +76,8 @@ export class TitleScreen {
     gsap.set(this.el, { clearProps: 'opacity' });
     this.returning = info.canContinue && info.mission !== null;
     clear(this.primary);
-    this.primary.append(this.returning ? T('btnContinueMission', { n: (info.mission as number) + 1 }) : T('btnStart'), icon('arrow', 'icon arrow'));
-    this.newBtn.hidden = !this.returning;
+    // One button for everyone: "Start". A returning player carries on from their saved mission; starting over lives in Settings.
+    this.primary.append(T('btnStart'), icon('arrow', 'icon arrow'));
     this.stars.hidden = !this.returning;
     clear(this.stars);
     this.stars.append(icon('star'), h('span', { text: T('titleStars', { n: info.stars, of: info.of }) }));
@@ -299,13 +295,14 @@ export class Dialogs {
     this.mount('pause', card);
   }
 
-  showSettings(settings: Settings, a: { close(): void; change(p: Partial<Settings>): void; watchStory?: () => void }): void {
+  showSettings(settings: Settings, a: { close(): void; change(p: Partial<Settings>): void; watchStory?: () => void; startOver?: () => void }): void {
     this.begin();
     const card = h('div', { class: 'card dialog', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'set-h', 'data-testid': 'settings-dialog' },
       h('h2', { class: 'h1', id: 'set-h', text: T('settingsTitle') }),
       ...this.settingRows(settings, a.change),
       h('div', { class: 'actions' },
         a.watchStory ? this.button('btnWatchStory', 'btn--outline', 'watch-story', a.watchStory) : null,
+        a.startOver ? this.button('btnStartOver', 'btn--outline', 'start-over', a.startOver) : null,
         this.button('btnClose', 'btn--primary', 'close-settings', a.close, true)));
     this.mount('settings', card);
   }

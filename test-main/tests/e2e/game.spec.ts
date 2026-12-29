@@ -135,7 +135,7 @@ test.describe('missions through the UI', () => {
 test.describe('first run', () => {
   test('story once, then practice, the mission card and the plan; a returning player continues without the story', async ({ page }) => {
     const { errors } = await boot(page);
-    await expect(tid(page, 'start')).toContainText(/start rescue/i);
+    await expect(tid(page, 'start')).toHaveText(/^\s*Start\s*$/);
     await tid(page, 'start').click();
     await waitPhase(page, 'intro');
     await expect(tid(page, 'skip')).toBeVisible();
@@ -148,8 +148,12 @@ test.describe('first run', () => {
     expect((await state(page)).elapsed).toBe(0);
     await page.reload();
     await page.waitForFunction(() => (document.getElementById('boot') as HTMLElement | null)?.hidden === true, null, { timeout: 90_000 });
-    await expect(tid(page, 'start')).toContainText(/continue: mission 1/i);
-    await expect(tid(page, 'new-game')).toBeVisible();
+    // one button for everyone: Start carries on from the saved mission; starting over lives in Settings
+    await expect(tid(page, 'start')).toHaveText(/^\s*Start\s*$/);
+    await expect(page.locator('.title-screen__actions button')).toHaveCount(1);
+    await tid(page, 'settings').click();
+    await expect(tid(page, 'start-over')).toBeVisible();
+    await tid(page, 'close-settings').click();
     await tid(page, 'start').click();
     await waitPhase(page, /brief|plan/); // no story the second time
     expect(errors).toEqual([]);
@@ -193,7 +197,8 @@ test.describe('first run', () => {
     await waitPhase(page, 'intro');
     await tid(page, 'skip').click();
     await waitPhase(page, 'title');
-    await expect(tid(page, 'start')).toContainText(/continue/i);
+    await expect(tid(page, 'start')).toHaveText(/^\s*Start\s*$/);
+    await expect(tid(page, 'title-stars')).toBeVisible(); // progress is kept: still a returning player
   });
 });
 

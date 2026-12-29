@@ -1,19 +1,19 @@
 {
   "root": "dist",
-  "generated": "2026-12-29T10:49:31.279Z",
+  "generated": "2026-12-29T12:51:25.554Z",
   "total": {
-    "bytes": 15448771,
-    "transfer": 12847592
+    "bytes": 15448612,
+    "transfer": 12847551
   },
   "web": {
-    "bytes": 8433760,
-    "transfer": 7586805
+    "bytes": 8433601,
+    "transfer": 7586764
   },
   "byExt": {
     ".js": {
       "files": 5,
-      "bytes": 8132481,
-      "transfer": 5579426
+      "bytes": 8132357,
+      "transfer": 5579396
     },
     ".webp": {
       "files": 16,
@@ -32,8 +32,8 @@
     },
     ".css": {
       "files": 1,
-      "bytes": 40130,
-      "transfer": 9291
+      "bytes": 40102,
+      "transfer": 9283
     },
     ".m4a": {
       "files": 74,
@@ -47,8 +47,8 @@
     },
     ".json": {
       "files": 1,
-      "bytes": 11620,
-      "transfer": 4058
+      "bytes": 11613,
+      "transfer": 4055
     },
     ".txt": {
       "files": 2,
@@ -96,8 +96,8 @@
     {
       "file": "js\\game.js",
       "ext": ".js",
-      "bytes": 1089704,
-      "transfer": 308434
+      "bytes": 1089587,
+      "transfer": 308407
     },
     {
       "file": "assets\\images\\sprites\\Rio.webp",
@@ -240,8 +240,8 @@
     {
       "file": "css\\game.css",
       "ext": ".css",
-      "bytes": 40130,
-      "transfer": 9291
+      "bytes": 40102,
+      "transfer": 9283
     },
     {
       "file": "assets\\VO\\en\\voRecap.m4a",
@@ -630,8 +630,8 @@
     {
       "file": "locales\\locales.json",
       "ext": ".json",
-      "bytes": 11620,
-      "transfer": 4058
+      "bytes": 11613,
+      "transfer": 4055
     },
     {
       "file": "assets\\VO\\en\\hintKite50.m4a",
@@ -642,8 +642,8 @@
     {
       "file": "locales\\locales.js",
       "ext": ".js",
-      "bytes": 11213,
-      "transfer": 4111
+      "bytes": 11206,
+      "transfer": 4108
     },
     {
       "file": "assets\\VO\\en\\practiceLoadNow.m4a",

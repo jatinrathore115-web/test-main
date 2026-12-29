@@ -20,7 +20,7 @@ window.I18N_DATA = {
   "noWebgl": "The 3D view can't start on this device. You can still play the full rescue on the chart.",
   "btnMapView": "Play in map view",
   "btnRetry3d": "Retry 3D",
-  "btnStart": "Start rescue",
+  "btnStart": "Start",
   "btnContinue": "Continue",
   "btnSettings": "Settings",
   "btnSkip": "Skip",

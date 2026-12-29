@@ -508,7 +508,6 @@ button { font: inherit; color: inherit; }
 /* glow only (no size change), so the button never moves under the pointer */
 @keyframes hero-pulse { 0% { box-shadow: 0 6px 0 var(--amber-dark), 0 0 0 0 rgba(255, 191, 71, 0.75); }
   70%, 100% { box-shadow: 0 6px 0 var(--amber-dark), 0 0 0 22px rgba(255, 191, 71, 0); } }
-.title__new { min-height: 56px; }
 @media (orientation: portrait) {
   .title-screen { justify-content: flex-end; background: linear-gradient(0deg, rgba(6, 22, 34, 0.7) 0%, rgba(6, 22, 34, 0.2) 45%, rgba(6, 22, 34, 0) 65%); }
   .title__copy { max-width: 100%; }

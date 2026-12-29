@@ -104,7 +104,6 @@ export class Director {
     this.title = new TitleScreen(o.ui, {
       start: () => this.startPressed(),
       continue: () => { this.audio.unlock(); this.dispatch({ type: 'CONTINUE' }); },
-      newGame: () => { this.audio.unlock(); this.confirmNewRun(() => this.dispatch({ type: 'START' })); },
       settings: () => this.openSettings(),
       sound: () => {
         this.audio.unlock();
@@ -674,6 +673,8 @@ export class Director {
       change: (patch) => this.dispatch({ type: 'SETTINGS', patch }),
       // the opening story plays only the first time; it can be watched again from here
       watchStory: this.ctrl.state.phase === 'title' ? () => { this.dialogs.close(); this.audio.unlock(); this.dispatch({ type: 'WATCH_STORY' }); } : undefined,
+      // the home screen has one Start button; replacing saved progress is here, behind a confirmation
+      startOver: this.ctrl.state.phase === 'title' && this.ctrl.state.canContinue ? () => { this.audio.unlock(); this.confirmNewRun(() => this.dispatch({ type: 'START' })); } : undefined,
     });
   }
 
