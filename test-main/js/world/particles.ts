@@ -172,7 +172,7 @@ export class Particles {
       const c = this.tmp.copy(cam).addScaledVector(this.fwd, ahead);
       const x = c.x + (this.rnd() - 0.5) * ahead * 1.2, z = c.z + (this.rnd() - 0.5) * ahead * 1.2;
       // Mist is off: drifting between the camera and an island it washed out the rope's target (review of the
-      // Mission 1 prototype). Leaves and spray stay.
+      // Mission 1 prototype review). Leaves and spray stay.
       if (this.mist && this.rnd() < 0.62) {
         this.spawn(Kind.Mist, x, sea + 0.3 + this.rnd() * 1.4, z, WIND.x * 0.6, 0.02, WIND.z * 0.6, 6 + this.rnd() * 5, 16 + this.rnd() * 18);
       } else {

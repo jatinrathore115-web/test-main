@@ -7,7 +7,7 @@ export type Tier = 'high' | 'low';
 
 /**
  * Render quality preset. `Tier` still picks the geometry and effect counts (medium builds the same world as high).
- * Shadow softness, the bloom and grade pass, its multisampling and the particles belong to the visual prototype
+ * Shadow softness, the bloom and grade pass, its multisampling and the particles belong to the upgraded look
  * (look.ts) and apply only while it is on screen; the classic look is the same on high and medium.
  * Pick with ?tier=high|medium|low, otherwise from the device.
  */

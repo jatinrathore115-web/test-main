@@ -91,9 +91,11 @@ export class Env {
   private shadowRadius = 60;
   private puffTex: THREE.CanvasTexture;
   private cloudMats: THREE.SpriteMaterial[] = [];
-  /** Prototype look (see look.ts): warmer bounce light, a touch more sun, clouds that never block a top-down view. */
+  /** Upgraded look (see look.ts): warmer bounce light, a touch more sun, clouds that never block a top-down view. */
   proto = false;
   private cloudFade = 1;
+  /** Mats of the drifting sky clouds (the aircraft-shot deck added later is never faded: the plane flies through it). */
+  private lowMats = 0;
   private readonly bounce = new THREE.Color('#b59a68');
   private readonly camDir = new THREE.Vector3();
   private clouds: Cloud[] = [];
@@ -162,6 +164,7 @@ export class Env {
 
     this.puffTex = softPuffTexture(tier === 'high' ? 128 : 64);
     this.buildClouds();
+    this.lowMats = this.cloudMats.length;
     this.birdMat = new THREE.MeshStandardMaterial({ color: 0xf2f2ee, roughness: 0.8, side: THREE.DoubleSide });
     this.birdGeo = this.wingGeometry();
     this.buildBirds();
@@ -326,13 +329,13 @@ export class Env {
   // ------------------------------------------------------------------ frame
   update(dt: number, time: number, camera: THREE.Camera): void {
     this.sky.position.copy(camera.position);
-    // Seen from high above, low cloud puffs read as grey smudges over the play area; the prototype fades them out
+    // Seen from high above, low cloud puffs read as grey smudges over the play area; the upgraded look fades them out
     // as the camera tips down (their shadows still drift over the sea).
     camera.getWorldDirection(this.camDir);
     const fade = this.proto ? 1 - THREE.MathUtils.smoothstep(-this.camDir.y, 0.5, 0.78) : 1;
     if (Math.abs(fade - this.cloudFade) > 0.01) {
       this.cloudFade = fade;
-      for (const m of this.cloudMats) m.opacity = 0.92 * fade;
+      for (let i = 0; i < this.lowMats; i++) this.cloudMats[i].opacity = 0.92 * fade;
     }
     const wx = WIND.x, wz = WIND.z;
     const range = this.cloudRange;

@@ -201,7 +201,7 @@ function addSway(mat: THREE.Material, u: WindUniforms, amp: number, heightUnit: 
 }
 
 /**
- * Prototype surface shading for terrain and rock, in the game's clean low-poly style (no texture files, no grime).
+ * Upgraded-look surface shading for terrain and rock, in the game's clean low-poly style (no texture files, no grime).
  * Everything sits inside a uniform branch on LOOK.uProto, so the classic look draws exactly as before.
  *  - rock: each facet takes its own slight tint (hand-painted low-poly), a gradient from a dark base to a light top
  *    stands in for ambient occlusion, faint strata, sun-bleached up-facing faces with sparse moss, and a darker,
@@ -279,7 +279,7 @@ function addProtoSurface(mat: THREE.MeshStandardMaterial, kind: ProtoKind): void
 }
 
 /**
- * Prototype palm canopy: each palm gets its own shade (from deep green to sun-yellowed, fixed by where it stands),
+ * Upgraded-look palm canopy: each palm gets its own shade (from deep green to sun-yellowed, fixed by where it stands),
  * the crown darkens toward its heart where fronds shade each other, and the tips catch the light.
  */
 function addProtoCanopy(mat: THREE.MeshStandardMaterial): void {

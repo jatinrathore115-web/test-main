@@ -24,7 +24,7 @@ import { Plane } from './plane';
 import { basePixelRatio, createRenderer, QUALITY, type Quality, type QualitySpec, type Tier } from './renderer';
 import { PostFX } from './post';
 import { Particles } from './particles';
-import { LOOK, PROTO_MISSION_INDEX, PROTO_OPT_IN } from './look';
+import { LOOK, LOOK_ON } from './look';
 import { Ropes, type Span } from './ropes';
 import { Sea } from './sea';
 import type { Stage, StageEnv, TideView } from './stage';
@@ -76,7 +76,7 @@ export class WorldStage implements Stage {
   /** Adaptive resolution: a scale on the base pixel ratio, stepped down when frames run long and back up when not. */
   private res = { scale: 1, ema: 16.7, slow: 0, fast: 0, last: 0, fps: 0, warm: 0 };
   private readonly adaptive = !/[?&]adaptive=0\b/.test(location.search);
-  /** The visual prototype is on screen (see look.ts): Mission 1 during play, only with ?look=proto. */
+  /** The upgraded look is drawn (see look.ts): the default on the high tier, off with ?look=classic. */
   private protoOn = false;
   private mode: 'title' | 'mission' = 'title';
   private walks = new Map<string, Walk>();
@@ -109,9 +109,9 @@ export class WorldStage implements Stage {
     const ms = /[?&]msaa=(\d)\b/.exec(q);
     if (ms) this.spec.samples = +ms[1];
     this.tier = this.spec.tier;
-    // With the prototype in the URL every frame goes through the multisampled post target (a plain copy outside
-    // Mission 1), so the canvas does not pay for antialiasing a second time.
-    const viaPost = PROTO_OPT_IN && this.spec.post && this.spec.tier === 'high';
+    // With the upgraded look every frame goes through the multisampled post target, so the canvas does not pay
+    // for antialiasing a second time.
+    const viaPost = LOOK_ON && this.spec.post && this.spec.tier === 'high';
     this.renderer = createRenderer(canvas, this.spec, !viaPost);
     if (viaPost) this.post = new PostFX(this.renderer, this.spec.samples);
     this.rig = new CameraRig(canvas.clientWidth / Math.max(1, canvas.clientHeight));
@@ -132,7 +132,7 @@ export class WorldStage implements Stage {
   private async build(progress: (p: number) => Promise<void>): Promise<void> {
     this.env = new Env(this.scene, this.tier);
     if (this.spec.shadowMap === 0) this.env.sun.castShadow = false;
-    if (this.spec.particles > 0 && PROTO_OPT_IN) {
+    if (this.spec.particles > 0 && LOOK_ON) {
       this.fx = new Particles(this.spec.particles);
       this.scene.add(this.fx.points);
     }
@@ -401,7 +401,7 @@ export class WorldStage implements Stage {
     this.updateLabels(dt);
     // a reduced-motion story still is drawn once and then held
     if (this.still?.seq.done) this.still = null;
-    this.setProto(PROTO_OPT_IN && this.mode === 'mission' && this.index === PROTO_MISSION_INDEX && this.tier === 'high');
+    this.setProto(LOOK_ON && this.tier === 'high');
     LOOK.uSea.value = level;
     if (this.fx) {
       const on = this.protoOn && !reduced && !this.rig.isOrtho;
@@ -419,11 +419,13 @@ export class WorldStage implements Stage {
     this.renderer.info.reset();
     if (this.post) this.post.render(this.scene, this.rig.active, this.protoOn);
     else this.renderer.render(this.scene, this.rig.active);
-    if (this.protoOn) this.adapt();
+    // A held reduced-motion still is drawn once: never time it or change resolution under it (that would redraw it).
+    if (this.protoOn && !this.still) this.adapt();
+    else this.res.last = 0;
   }
 
   /**
-   * Switch the prototype look on or off: shader branches (LOOK.uProto), soft shadows, warmer light, the bloom and
+   * Switch the upgraded look on or off: shader branches (LOOK.uProto), soft shadows, warmer light, the bloom and
    * grade pass, particles and adaptive resolution. Off, every one of them is back to the classic setting.
    */
   private setProto(on: boolean): void {
@@ -466,7 +468,7 @@ export class WorldStage implements Stage {
       else if (this.post) { this.post.dispose(); this.post = null; }
     } else if (r.fast > 5000) {
       r.fast = 0;
-      if (!this.post && this.spec.post && PROTO_OPT_IN) { this.post = new PostFX(this.renderer, this.spec.samples); this.resize(); }
+      if (!this.post && this.spec.post && LOOK_ON) { this.post = new PostFX(this.renderer, this.spec.samples); this.resize(); }
       else if (r.scale < 1) { r.scale = Math.min(1, r.scale + 0.15); this.resize(); }
     }
   }

@@ -101,7 +101,7 @@ const FRAG = /* glsl */ `
       g += ngrad(vWorld.xz * 0.9 + vec2(-w.y, w.x) * uTime * 0.45) * 0.025;
       g *= detailFade;
     }
-    // [prototype] a broad swell texture that still reads from the gameplay camera high above the islands
+    // [upgraded look] a broad swell texture that still reads from the gameplay camera high above the islands
     vec2 gM = vec2(0.0);
     if (uProto > 0.5) {
       float mf = smoothstep(30.0, 180.0, dist) * (1.0 - smoothstep(1100.0, 2600.0, dist));
@@ -131,7 +131,7 @@ const FRAG = /* glsl */ `
     // atoll lagoon: the shore map's G is the shallow reef platform (soft edge, 0.5 at the reef edge)
     col = mix(col, uTurq * 1.04, smoothstep(0.35, 0.75, reef) * 0.55 * (1.0 - smoothstep(0.7, 0.95, depthT)));
     if (uProto > 0.5) {
-      // [prototype] open water is never one flat blue: slow drifting patches of depth and current
+      // [upgraded look] open water is never one flat blue: slow drifting patches of depth and current
       float dv = vnoise(vWorld.xz * 0.0035 + uTime * 0.004) * 0.6 + vnoise(vWorld.xz * 0.012 - uTime * 0.006) * 0.4;
       col *= mix(1.0, 0.88 + 0.22 * dv, 1.0 - smoothstep(0.08, 0.35, depthT));
       // a darker rim where the reef shelf drops away gives the shallows a crisp, readable edge
@@ -150,7 +150,7 @@ const FRAG = /* glsl */ `
       col = mix(col, col * tint * 0.9, clamp(cm, 0.0, 1.0) * 0.7);
     }
 
-    // [prototype] caustics: sunlight focused by the ripples dances over the shallow floor
+    // [upgraded look] caustics: sunlight focused by the ripples dances over the shallow floor
     if (uProto > 0.5) {
       float sm = smoothstep(0.3, 0.62, depthT) * (1.0 - smoothstep(0.93, 0.975, depthT));
       if (sm > 0.001) {
@@ -167,7 +167,7 @@ const FRAG = /* glsl */ `
     float shadow = mix(1.0, 0.72, smoothstep(0.55, 0.78, cloud));
     col *= lambert * shadow;
     if (uProto > 0.5) {
-      // [prototype] swell faces turned to the sun brighten, the backs darken: wave texture seen from above
+      // [upgraded look] swell faces turned to the sun brighten, the backs darken: wave texture seen from above
       vec2 sxz = normalize(uSunDir.xz + vec2(1e-3));
       float sheen = clamp(dot(gM, sxz), -1.0, 1.0);
       col *= 1.0 + sheen * 0.16;
@@ -191,7 +191,7 @@ const FRAG = /* glsl */ `
     float foamTex = smoothstep(0.35, 0.8, vnoise(vWorld.xz * 0.9 + vec2(uTime * 0.25, -uTime * 0.2)));
     float foam = band * (0.45 + 0.55 * foamTex) * (0.75 + 0.25 * clamp(uTide, 0.0, 1.2));
     if (uProto > 0.5) {
-      // [prototype] a crisp lace of surf hugging the beach (about a metre), so the lagoon reads clear turquoise
+      // [upgraded look] a crisp lace of surf hugging the beach (about a metre), so the lagoon reads clear turquoise
       float th2 = 0.955 - uTide * 0.01;
       float lace = smoothstep(th2 - 0.018 - lap * 0.014, th2, shore) * (1.0 - smoothstep(0.978, 0.996, shore));
       float lt = smoothstep(0.3, 0.7, vnoise(vWorld.xz * 1.3 + vec2(uTime * 0.3, -uTime * 0.22)));
@@ -199,7 +199,7 @@ const FRAG = /* glsl */ `
     }
     // whitecaps far from shore are very sparse
     if (uProto > 0.5) {
-      // [prototype] whitecaps as short streaks on the swell crests, not grid-aligned blobs
+      // [upgraded look] whitecaps as short streaks on the swell crests, not grid-aligned blobs
       vec2 cf = vec2(dot(vWorld.xz, w), dot(vWorld.xz, vec2(-w.y, w.x)));
       float cap = vnoise(cf * vec2(0.22, 0.07) - vec2(uTime * 0.35, 0.0)) * 0.6 + vnoise(cf * vec2(0.5, 0.2) + 3.1) * 0.4;
       float crest = clamp(dot(gM, normalize(uSunDir.xz + vec2(1e-3))) * 1.5 + 0.5, 0.0, 1.0);

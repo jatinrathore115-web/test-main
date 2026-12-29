@@ -33,8 +33,19 @@ The shipped game is the `dist/` folder. Copy that folder anywhere; it needs noth
 Settings cover sound, music, effects, ambience, speech volume, captions, reduced motion, a relaxed tide and a map view.
 The map view is a 2D chart that plays the whole game without 3D. It is also offered automatically when WebGL can't start.
 
-URL options for testing: `?map` (map view), `?nowebgl` (simulate no WebGL), `?tier=low|high` (graphics tier), `?test`
-(exposes `window.__LLR` hooks for the end-to-end tests; it never exposes answers).
+URL options for testing: `?map` (map view), `?nowebgl` (simulate no WebGL), `?tier=low|medium|high` (graphics
+preset), `?look=classic` (the look before the rendering upgrade, for side-by-side checks), `?adaptive=0` (fixed
+resolution), `?post=0`, `?particles=0`, `?msaa=0..4` (measure one effect at a time), `?test` (exposes `window.__LLR`
+hooks for the end-to-end tests, including `render()` statistics; it never exposes answers).
+
+### Graphics
+
+On the high and medium presets the 3D view uses the upgraded look (`js/world/look.ts`): procedural PBR surface
+shading for terrain, rock and palms, soft PCF shadows, an upgraded water shader (swell, caustics, reef drop-off,
+surf lace, crest whitecaps), bloom with a colour grade (`js/world/post.ts`), pooled leaf and spray particles
+(`js/world/particles.ts`), frustum-culled GPU instancing and adaptive resolution (steps down below about 52 fps,
+back up when the frame rate holds). Reduced motion keeps the look but drops the particles; the low preset keeps the
+lighter classic path; the map view is unchanged.
 
 ## Develop
 
