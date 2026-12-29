@@ -6,10 +6,12 @@ import { Audio } from './audio/audio';
 import { Director } from './director';
 import { GameController } from './game/controller';
 import { buildRoute, type MissionData, type Route } from './game/route';
+import { addRun, playtestStore } from './game/playtest';
 import { localStore } from './game/save';
 import { teachingFor } from './game/teaching';
 import { h } from './ui/dom';
 import { MapStage } from './ui/mapstage';
+import { PlaytestPanel } from './ui/playtest';
 import { probeWebGL2, pickTier } from './world/renderer';
 import type { Stage, StageEnv } from './world/stage';
 import { WorldStage } from './world/world';
@@ -104,6 +106,21 @@ async function boot(): Promise<void> {
     w.onContext = (lost) => director.contextLost(lost);
   }
   director.start();
+
+  if (params.has('playtest')) {
+    // Playtest log for setting the mission clock: every mission that ends (all home, or the tide wins) is kept on
+    // this device, and the home screen offers the report. Off in normal play.
+    new PlaytestPanel(ui, playtestStore, routes.map((r) => ({ id: r.id, name: r.name })));
+    app.classList.add('is-playtest');
+    ctrl.subscribe((s, prev) => {
+      if (s.phase === prev.phase || (s.phase !== 'success' && s.phase !== 'tideFail')) return;
+      const route = routes[s.missionIndex];
+      addRun(playtestStore, {
+        mission: route.id, clockSec: route.baseCutoff, usedSec: Math.min(route.baseCutoff, s.elapsedActive),
+        inTime: s.phase === 'success', timed: !s.untimed && !s.settings.relaxedTide, misses: s.misses, at: new Date().toISOString(),
+      });
+    });
+  }
 
   if (testMode) {
     // Test hooks. They expose the player's own state only: never an answer, a perimeter or a hidden length.

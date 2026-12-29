@@ -10,10 +10,17 @@ import { Timeline, type Cue, type Shot } from '../game/beats';
 import { FINALE_CUES, INTRO_CUES, joinKey, transitionCues } from '../game/script';
 import { lineSeconds } from './captions';
 import type { Teaching } from '../game/teaching';
-import type { Stage, StageEnv, TideView } from '../world/stage';
+import type { Stage, StageEnv, Still, TideView } from '../world/stage';
 import type { Desk } from './desk';
 import type { RiderMark } from './chart';
 import { lerp2 } from '../game/geometry';
+import { h } from './dom';
+import { fadeIn } from './motion';
+
+const STILLS: Still[] = ['home', 'beat1', 'beat2', 'beat3', 'beat4', 'beat5'];
+const stillSrc = (name: Still) => `assets/images/story/${name}.jpg`;
+/** Story clock times where each beat's picture comes in (the same beats as the 3D film and its reduced stills). */
+const STORY_STILLS: [number, Still][] = [[0, 'beat1'], [7.9, 'beat2'], [12.8, 'beat3'], [15.5, 'beat4'], [19.0, 'beat5']];
 
 export class MapStage implements Stage {
   readonly kind = 'map' as const;
@@ -45,6 +52,41 @@ export class MapStage implements Stage {
     this.marks = [];
   }
 
+  private still: { el: HTMLElement } | null = null;
+
+  /**
+   * Without the 3D view there is still a picture: the home scene behind the title, and one still per story beat
+   * (the same frames the reduced-motion 3D story shows). The whole picture is always in view (contained), over a
+   * blurred copy that fills the screen at any shape. Under reduced motion the pictures change with a cut.
+   */
+  backdrop(name: Still | null): void {
+    if (!name) {
+      if (this.still) { this.still.el.hidden = true; this.still.el.dataset.beat = ''; }
+      return;
+    }
+    if (!this.still) {
+      const el = h('div', { class: 'map-still', 'aria-hidden': 'true', 'data-testid': 'story-still', hidden: true });
+      const app = document.getElementById('app');
+      const layer = document.getElementById('chart-layer');
+      if (app && layer?.parentElement === app) app.insertBefore(el, layer); else (app ?? document.body).append(el);
+      this.still = { el };
+      // fetch every picture now, so each beat is ready when it comes in
+      for (const n of STILLS) { const img = new Image(); img.src = stillSrc(n); }
+    }
+    const s = this.still;
+    if (s.el.dataset.beat === name && !s.el.hidden) return;
+    s.el.dataset.beat = name;
+    s.el.hidden = false;
+    // Decode the new picture first and swap it in whole, so a still never changes in two steps.
+    const back = h('img', { class: 'map-still__back', alt: '', src: stillSrc(name) });
+    const front = h('img', { class: 'map-still__front', alt: '', src: stillSrc(name) });
+    void Promise.all([back.decode(), front.decode()]).catch(() => undefined).then(() => {
+      if (this.still !== s || s.el.dataset.beat !== name || s.el.hidden) return; // replaced meanwhile
+      s.el.replaceChildren(back, front);
+      fadeIn(front); // a short fade; a cut under reduced motion (the helper's duration collapses to 0)
+    });
+  }
+
   /** The same lines as the 3D cinematics, on the same clock, over the chart. */
   private spoken(name: string, shots: Shot[], cues: Cue[]): { q: Seq; tl: Timeline } {
     const q = new Seq(name);
@@ -62,6 +104,7 @@ export class MapStage implements Stage {
     tl.at(q, 13.0, () => this.env.sfx('beacon'));
     tl.at(q, 16.0, () => this.env.sfx('airRelease'));
     tl.at(q, 16.8, () => this.env.sfx('latchClick'));
+    for (const [at, name] of STORY_STILLS) tl.at(q, at, () => this.backdrop(name));
     return q;
   }
 
@@ -179,5 +222,7 @@ export class MapStage implements Stage {
 
   dispose(): void {
     this.marks = [];
+    this.still?.el.remove();
+    this.still = null;
   }
 }

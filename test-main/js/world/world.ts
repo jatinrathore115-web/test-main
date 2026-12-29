@@ -37,7 +37,13 @@ function titleFov(aspect: number): number {
   return Math.min(80, THREE.MathUtils.radToDeg(2 * half));
 }
 
-const TITLE_FRAME = { radii: [22, 30, 40] as number[], h: 4, lhX: 0.48, pitch: 3, ly: 2, fov: 46, diverScale: 2.4, opScale: 1.7, ropeThick: 3.2 };
+// opScale: the rescuer stands on the terrace far behind the lighthouse's foot, so he is drawn larger to read as the
+// hero in front (feedback: "the lighthouse and rescuer large on the right"); the divers far out use the same scale.
+const TITLE_FRAME = { radii: [22, 30, 40] as number[], h: 4, lhX: 0.48, pitch: 3, ly: 2, fov: 46, diverScale: 2.4, opScale: 2.4, ropeThick: 3.2 };
+/** Story beat 2: how far the drone eases back from the landing (0 = stays close, 1 = the full pull-back). */
+const BEAT2_PULL = 0.15;
+/** Story beat 2: the flood level the water rises to round the rocks (beat 3 holds its own, higher level). */
+const BEAT2_FLOOD = 0.12;
 
 interface Walk { from: THREE.Vector3; to: THREE.Vector3; yaw: number; t: number; dur: number; after: ActionName }
 interface Swing { a: number; v: number; lastS: number; lastV: number }
@@ -906,25 +912,27 @@ export class WorldStage implements Stage {
     });
     tl.at(q, 11.5, () => { this.person(avi).setAction('signal', 0.2); this.person(avi).setCanopy(null); divers.slice(1).forEach((id) => { this.person(id).setCanopy(null); this.person(id).setAction('idle'); }); });
     tl.span(q, 11.4, 12.8, (u) => {
-      // the drone pulls back and up away from the landing (over open beach and water, never over the crag), then
-      // swings into a slow orbit (about 150 degrees) round the whole atoll
+      // The diver's line plays here, so the drone stays with the waving diver: it eases only part of the way back
+      // and up (over open beach and water, never over the crag), enough to show the water rising round the rocks
+      // while the diver stays large in frame.
       const L = landing(0);
-      const { c, size } = this.atoll();
       const close = landingCam().clone();
-      const back = pullBack(close);
-      const a0 = Math.atan2(back.z - c.z, back.x - c.x);
-      const k = easeInOut(Math.max(0, (u - 0.35) / 0.65));
-      const o = this.orbit(c, size * 0.85, size * 0.5, a0 + (isReduced() ? 0 : 2.6) * k);
-      const pos = close.lerp(back, easeInOut(Math.min(1, u / 0.4))).lerp(o.pos, k);
-      const look = L.clone().add(V(0, 1, 0)).lerp(o.look, easeInOut(Math.min(1, Math.max(0, (u - 0.25) / 0.6))));
-      this.rig.cut(pos, look, 46 + 6 * u);
+      const pos = close.lerp(pullBack(close), BEAT2_PULL * easeInOut(u));
+      const look = L.clone().add(V(0, 1, 0));
+      this.rig.cut(pos, look, 46 + 4 * u);
     });
     tl.at(q, 11.8, () => {
       const sb = (this.islands as IslandWorld).sandbarWorld(V());
       this.sea.addRing(sb.x, sb.z);
       this.stageEnv.sfx('tideRush', { gain: 0.6 });
     });
-    tl.span(q, 11.8, 12.7, (u) => { this.floodOverride = this.r.pickups.map(() => 0.12 * Math.sin(Math.PI * u)); });
+    // The water comes up and stays up (the story's next beats keep it there); the divers stay on dry sand, safe.
+    tl.span(q, 11.8, 12.8, (u) => {
+      this.floodOverride = this.r.pickups.map(() => BEAT2_FLOOD * easeInOut(u));
+      // the ground sinks a little as the water rises: keep everyone standing on it
+      this.person(avi).standAt(landing(0).addScaledVector(WIND, 1.1), yawOf(WIND));
+      divers.slice(1).forEach((id, k) => this.person(id).standAt(landing(k + 1), yawOf(WIND)));
+    });
     this.storyRescue(q, tl);
     void r;
     return { q, tl };
@@ -996,12 +1004,16 @@ export class WorldStage implements Stage {
       this.stand(OPERATOR_ID, back, g.yaw, 'idle');
       op.setLauncher(true);
     });
+    // Low and wide for the lamp coming on, then the drone pushes in as it turns to the rescuer, so the rescuer
+    // stepping forward is large and easy to recognise (as on the home screen).
     const lowCam = f.feet.clone().addScaledVector(g.dir, -9).addScaledVector(g.side, 7.5).add(V(0, 2.6, 0));
+    const nearCam = f.feet.clone().addScaledVector(g.dir, -7).addScaledVector(g.side, 5.5).add(V(0, 2.2, 0));
     tl.span(q, 12.8, 15.5, (u) => {
       const chest = op.root.position.clone().add(V(0, 1.3, 0));
       const k = easeInOut(Math.min(1, Math.max(0, (u - 0.25) / 0.5)));
       const look = lantern.clone().lerp(chest.addScaledVector(g.dir, 2), k);
-      this.rig.cut(lowCam.clone().add(V(0, reduced ? 0 : -0.6 * u, 0)).addScaledVector(g.dir, reduced ? 0 : 1.5 * u), look, 50);
+      const cam = lowCam.clone().lerp(nearCam, k);
+      this.rig.cut(cam.add(V(0, reduced ? 0 : -0.6 * u, 0)).addScaledVector(g.dir, reduced ? 0 : 1.5 * u * (1 - k)), look, 50);
     });
     tl.at(q, 13.0, () => this.stageEnv.sfx('beacon'));
     tl.span(q, 12.9, 13.6, (u) => isl.setBeacons(u * 0.85), easeOut);

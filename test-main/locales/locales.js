@@ -245,6 +245,22 @@ window.I18N_DATA = {
   "hudClockStart": "The clock starts at your first Fire",
   "cardVoPalm": "Palm Ridge. 5 divers are waiting!",
   "cardVoKite": "Kite Point. 5 more divers need you!",
-  "cardVoTwin": "Twin Steps. The last 5 divers. Bring them home!"
+  "cardVoTwin": "Twin Steps. The last 5 divers. Bring them home!",
+  "ptButton": "Playtest log",
+  "ptTitle": "Playtest log: mission clock",
+  "ptNote": "Runs are kept on this device only. Use them to set each mission clock (missionSec): most children should finish with time to spare.",
+  "ptMission": "Mission",
+  "ptClock": "Clock",
+  "ptRuns": "Runs",
+  "ptInTime": "Finished in time",
+  "ptSpare": "Time left (median)",
+  "ptSpareMin": "Least time left",
+  "ptUsed80": "Time used by 80%",
+  "ptNone": "No runs yet. Play a mission to the end, then come back here.",
+  "ptUntimed": "{n} untimed runs are kept but not counted.",
+  "ptDownload": "Download CSV",
+  "ptClear": "Clear log",
+  "ptClearAsk": "Delete every recorded run on this device?",
+  "ptClose": "Close"
  }
 };

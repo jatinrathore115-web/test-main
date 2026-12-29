@@ -306,6 +306,8 @@ export class Director {
     this.stopVoice();
     if (phase !== 'recap') { this.recap?.dispose(); this.recap = null; }
     if (phase !== 'title') this.title.hide();
+    // map view: its still pictures belong to the home screen and the story only
+    if (phase !== 'title' && phase !== 'intro') this.map.backdrop?.(null);
     const r = this.route;
     const tok = s.token;
     const disp = (e: GameEvent) => this.ctrl.dispatch(e);
@@ -321,6 +323,8 @@ export class Director {
         if (this.routeIndex < 0) this.setMission(s.continueMission ?? 0);
         this.world?.titleView();
         this.map.titleView();
+        // without the 3D scene, the home screen shows a still picture of it
+        if (!this.world) this.map.backdrop?.('home');
         this.lost = [];
         const ids = this.ctrl.routes.map((x) => x.id);
         this.title.show({

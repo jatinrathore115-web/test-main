@@ -1,24 +1,29 @@
 {
   "root": "dist",
-  "generated": "2026-12-29T06:27:01.162Z",
+  "generated": "2026-12-29T07:33:51.510Z",
   "total": {
-    "bytes": 14725296,
-    "transfer": 12143941
+    "bytes": 15427745,
+    "transfer": 12840833
   },
   "web": {
-    "bytes": 7710285,
-    "transfer": 6883154
+    "bytes": 8412734,
+    "transfer": 7580046
   },
   "byExt": {
     ".js": {
       "files": 5,
-      "bytes": 8105406,
-      "transfer": 5570545
+      "bytes": 8111455,
+      "transfer": 5572667
     },
     ".webp": {
       "files": 16,
       "bytes": 5260708,
       "transfer": 5260708
+    },
+    ".jpg": {
+      "files": 6,
+      "bytes": 694202,
+      "transfer": 694202
     },
     ".png": {
       "files": 1,
@@ -27,8 +32,8 @@
     },
     ".css": {
       "files": 1,
-      "bytes": 38669,
-      "transfer": 8990
+      "bytes": 40130,
+      "transfer": 9291
     },
     ".m4a": {
       "files": 74,
@@ -42,8 +47,8 @@
     },
     ".json": {
       "files": 1,
-      "bytes": 10883,
-      "transfer": 3791
+      "bytes": 11620,
+      "transfer": 4058
     },
     ".txt": {
       "files": 2,
@@ -91,8 +96,8 @@
     {
       "file": "js\\game.js",
       "ext": ".js",
-      "bytes": 1063334,
-      "transfer": 299820
+      "bytes": 1068678,
+      "transfer": 301675
     },
     {
       "file": "assets\\images\\sprites\\Rio.webp",
@@ -191,6 +196,42 @@
       "transfer": 298616
     },
     {
+      "file": "assets\\images\\story\\beat2.jpg",
+      "ext": ".jpg",
+      "bytes": 134048,
+      "transfer": 134048
+    },
+    {
+      "file": "assets\\images\\story\\beat1.jpg",
+      "ext": ".jpg",
+      "bytes": 125350,
+      "transfer": 125350
+    },
+    {
+      "file": "assets\\images\\story\\beat4.jpg",
+      "ext": ".jpg",
+      "bytes": 120106,
+      "transfer": 120106
+    },
+    {
+      "file": "assets\\images\\story\\beat5.jpg",
+      "ext": ".jpg",
+      "bytes": 116763,
+      "transfer": 116763
+    },
+    {
+      "file": "assets\\images\\story\\home.jpg",
+      "ext": ".jpg",
+      "bytes": 108580,
+      "transfer": 108580
+    },
+    {
+      "file": "assets\\images\\story\\beat3.jpg",
+      "ext": ".jpg",
+      "bytes": 89355,
+      "transfer": 89355
+    },
+    {
       "file": "assets\\images\\rope\\rope-tile.png",
       "ext": ".png",
       "bytes": 66388,
@@ -199,8 +240,8 @@
     {
       "file": "css\\game.css",
       "ext": ".css",
-      "bytes": 38669,
-      "transfer": 8990
+      "bytes": 40130,
+      "transfer": 9291
     },
     {
       "file": "assets\\VO\\en\\voRecap.m4a",
@@ -587,28 +628,28 @@
       "transfer": 11802
     },
     {
+      "file": "locales\\locales.json",
+      "ext": ".json",
+      "bytes": 11620,
+      "transfer": 4058
+    },
+    {
       "file": "assets\\VO\\en\\hintKite50.m4a",
       "ext": ".m4a",
       "bytes": 11607,
       "transfer": 11607
     },
     {
+      "file": "locales\\locales.js",
+      "ext": ".js",
+      "bytes": 11213,
+      "transfer": 4111
+    },
+    {
       "file": "assets\\VO\\en\\practiceLoadNow.m4a",
       "ext": ".m4a",
       "bytes": 11127,
       "transfer": 11127
-    },
-    {
-      "file": "locales\\locales.json",
-      "ext": ".json",
-      "bytes": 10883,
-      "transfer": 3791
-    },
-    {
-      "file": "locales\\locales.js",
-      "ext": ".js",
-      "bytes": 10508,
-      "transfer": 3844
     },
     {
       "file": "assets\\VO\\en\\voStory3.m4a",

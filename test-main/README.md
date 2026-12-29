@@ -87,6 +87,8 @@ positive number. Untimed mode and the Relaxed tide setting have no clock.
 For a playtest, add `?clock=<seconds>` to the address (any value from 30 to 900) to set the clock for every mission
 without a rebuild, for example `index.html?clock=240`. Run `npm test` after changing the file.
 
+To collect the data, open the game with `?playtest` (it combines with `?clock=`). Every mission that ends, with everyone home or the tide winning, is kept on that device only. The **Playtest log** button on the home screen then shows, per mission and clock length, how many runs finished in time, the time left (median and least) and the time used by 80% of finishers, with a CSV download.
+
 ## Add a mission
 
 1. **Shape** (`js/data/missions.json`). Append an object:

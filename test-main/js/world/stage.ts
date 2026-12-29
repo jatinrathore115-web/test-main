@@ -17,6 +17,9 @@ export interface StageEnv {
   loop(name: string, on: boolean, opts?: { gain?: number; rate?: number; pan?: number }): void;
 }
 
+/** The still pictures the map view shows (rendered from the 3D game; assets/images/story/<name>.jpg). */
+export type Still = 'home' | 'beat1' | 'beat2' | 'beat3' | 'beat4' | 'beat5';
+
 export interface TideView {
   elapsed: number;
   /** 0..1 per pickup island (index = pickup order). */
@@ -36,6 +39,11 @@ export interface Stage {
   resize(): void;
 
   titleView(): void;
+  /**
+   * Map view only: a still picture behind the interface (the home scene, or one of the five story beats), or none.
+   * The 3D view draws the real scene instead and does not implement it.
+   */
+  backdrop?(still: Still | null): void;
   introSeq(): Seq;
   briefSeq(): Seq;
   transitionSeq(index: number, replay?: boolean): Seq;
