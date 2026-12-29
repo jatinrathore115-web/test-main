@@ -1,9 +1,37 @@
 // WebGL2 probe and renderer creation, both guarded. Pixel ratio is capped (about 1.5 on phones, 2 on desktop) and
-// an effects tier drops shadows, reflections and spray first while keeping aim, labels and maths intact.
+// a quality preset drops shadows, the bloom pass, particles and spray first while keeping aim, labels and maths intact.
 
 import * as THREE from 'three';
 
 export type Tier = 'high' | 'low';
+
+/**
+ * Render quality preset. `Tier` still picks the geometry and effect counts (medium builds the same world as high);
+ * the preset adds what costs fill rate: shadow map size and softness, the bloom and grade pass, multisampling and
+ * ambient particles. Pick with ?tier=high|medium|low, otherwise from the device.
+ */
+export type Quality = 'high' | 'medium' | 'low';
+
+export interface QualitySpec {
+  quality: Quality;
+  tier: Tier;
+  /** Shadow map size; 0 = no shadows. */
+  shadowMap: number;
+  /** Soft-shadow filter radius in shadow texels (Vogel disk PCF). */
+  shadowRadius: number;
+  /** Bloom, tone and colour grade pass. */
+  post: boolean;
+  /** Multisample count of the scene target when the post pass is on. */
+  samples: number;
+  /** Ambient particles (mist, leaves, splash puffs) in the pool. */
+  particles: number;
+}
+
+export const QUALITY: Record<Quality, QualitySpec> = {
+  high: { quality: 'high', tier: 'high', shadowMap: 2048, shadowRadius: 3, post: true, samples: 4, particles: 160 },
+  medium: { quality: 'medium', tier: 'high', shadowMap: 1024, shadowRadius: 2, post: true, samples: 2, particles: 80 },
+  low: { quality: 'low', tier: 'low', shadowMap: 0, shadowRadius: 0, post: false, samples: 0, particles: 0 },
+};
 
 export interface ProbeResult {
   ok: boolean;
@@ -29,21 +57,35 @@ export function isMobile(): boolean {
   return typeof matchMedia === 'function' && (matchMedia('(pointer: coarse)').matches || Math.min(screen.width, screen.height) < 600);
 }
 
-export function pickTier(): Tier {
-  if (/[?&]tier=low\b/.test(location.search)) return 'low';
-  if (/[?&]tier=high\b/.test(location.search)) return 'high';
+export function pickQuality(): Quality {
+  const m = /[?&]tier=(high|medium|low)\b/.exec(location.search);
+  if (m) return m[1] as Quality;
   const cores = navigator.hardwareConcurrency || 4;
-  return isMobile() && cores <= 6 ? 'low' : 'high';
+  if (isMobile()) return cores <= 6 ? 'low' : 'medium';
+  return cores <= 4 ? 'medium' : 'high';
 }
 
-export function createRenderer(canvas: HTMLCanvasElement, tier: Tier): THREE.WebGLRenderer {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: tier === 'high', powerPreference: 'high-performance', alpha: false, stencil: false });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile() ? 1.5 : 2));
+export function pickTier(): Tier {
+  return QUALITY[pickQuality()].tier;
+}
+
+/** The pixel ratio the renderer starts at; adaptive resolution scales down from here. */
+export function basePixelRatio(): number {
+  return Math.min(window.devicePixelRatio || 1, isMobile() ? 1.5 : 2);
+}
+
+export function createRenderer(canvas: HTMLCanvasElement, spec: QualitySpec): THREE.WebGLRenderer {
+  // With the post pass on, the scene target multisamples, so the canvas itself needs no antialiasing.
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: spec.tier === 'high' && !spec.post, powerPreference: 'high-performance', alpha: false, stencil: false });
+  renderer.setPixelRatio(basePixelRatio());
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.0;
-  renderer.shadowMap.enabled = tier === 'high';
+  renderer.shadowMap.enabled = spec.shadowMap > 0;
+  // r187's PCF filter takes a radius (Vogel disk + interleaved gradient noise): soft edges without PCFSoft.
   renderer.shadowMap.type = THREE.PCFShadowMap;
+  // Draw calls are counted per frame across the scene and post passes (see WorldStage.stats).
+  renderer.info.autoReset = false;
   // Reading every program's info log makes the first draw wait for each shader to finish linking (about 0.3 s
   // on the title). The shaders are fixed and tested, so only the test and debug builds keep the check.
   renderer.debug.checkShaderErrors = /[?&](test|debug)\b/.test(location.search);

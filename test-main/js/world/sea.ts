@@ -229,6 +229,11 @@ export class Sea {
     (this.mat.uniforms.uShoreRect.value as THREE.Vector4).set(rect.x0, rect.z0, rect.size, 1);
   }
 
+  /** The still-water height the tide has reached. */
+  get level(): number {
+    return this.mat.uniforms.uTide.value as number;
+  }
+
   setTide(level: number): void {
     this.mat.uniforms.uTide.value = level;
   }

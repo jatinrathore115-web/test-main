@@ -199,6 +199,56 @@ function addSway(mat: THREE.Material, u: WindUniforms, amp: number, heightUnit: 
   };
 }
 
+/**
+ * Procedural surface detail for terrain and rock (PBR without texture files): a world-space fbm, fixed by
+ * position so it never swims, varies the albedo and roughness and bumps the normal through screen-space
+ * derivatives. Grass and rock pick up grain and soft breakup at close range; at a distance it averages out.
+ * Any existing shader hook (sway) still runs first. Off on the low tier.
+ */
+function addSurfaceDetail(mat: THREE.MeshStandardMaterial, o: { scale: number; albedo: number; bump: number; rough: number }): void {
+  const prev = mat.onBeforeCompile;
+  mat.onBeforeCompile = (shader, r) => {
+    prev.call(mat, shader, r);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vSdW;')
+      .replace('#include <begin_vertex>', /* glsl */ `#include <begin_vertex>
+        vec4 sdW = vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+          sdW = instanceMatrix * sdW;
+        #endif
+        vSdW = (modelMatrix * sdW).xyz;`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', /* glsl */ `#include <common>
+        varying vec3 vSdW;
+        float sdHash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+        float sdNoise(vec3 x) {
+          vec3 i = floor(x), f = fract(x);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(mix(sdHash(i), sdHash(i + vec3(1, 0, 0)), f.x), mix(sdHash(i + vec3(0, 1, 0)), sdHash(i + vec3(1, 1, 0)), f.x), f.y),
+                     mix(mix(sdHash(i + vec3(0, 0, 1)), sdHash(i + vec3(1, 0, 1)), f.x), mix(sdHash(i + vec3(0, 1, 1)), sdHash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+        }
+        float sdFbm(vec3 p) { return 0.55 * sdNoise(p) + 0.3 * sdNoise(p * 2.07) + 0.15 * sdNoise(p * 4.13); }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        float sdN = sdFbm(vSdW * ${o.scale.toFixed(3)});
+        diffuseColor.rgb *= 1.0 + ${o.albedo.toFixed(3)} * (sdN - 0.5);`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        roughnessFactor = clamp(roughnessFactor + ${o.rough.toFixed(3)} * (sdN - 0.5), 0.04, 1.0);`)
+      .replace('#include <normal_fragment_maps>', /* glsl */ `#include <normal_fragment_maps>
+        {
+          vec3 sdP = -vViewPosition;
+          vec3 dpx = dFdx(sdP), dpy = dFdy(sdP);
+          float sdH = sdN * ${o.bump.toFixed(3)};
+          float dhx = dFdx(sdH), dhy = dFdy(sdH);
+          vec3 r1 = cross(dpy, normal), r2 = cross(normal, dpx);
+          float det = dot(dpx, r1);
+          vec3 grad = sign(det) * (dhx * r1 + dhy * r2);
+          normal = normalize(abs(det) * normal - grad);
+        }`);
+  };
+  const key = mat.customProgramCacheKey.bind(mat);
+  mat.customProgramCacheKey = () => `${key()}|sd${o.scale}|${o.albedo}|${o.bump}|${o.rough}`;
+}
+
 // ------------------------------------------------------------------ small geometries
 function colored(g: THREE.BufferGeometry, c: THREE.Color): THREE.BufferGeometry {
   const a: number[] = [];
@@ -757,6 +807,9 @@ export function buildIslands(route: Route, theme: Theme, tier: 'high' | 'low'): 
 
   const staticTerrain: THREE.BufferGeometry[] = [];
   const terrainMatStatic = own(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 }));
+  const TERRAIN_DETAIL = { scale: 1.3, albedo: 0.12, bump: 0.18, rough: 0.1 };
+  const ROCK_DETAIL = { scale: 0.9, albedo: 0.3, bump: 0.5, rough: 0.2 };
+  if (tier === 'high') addSurfaceDetail(terrainMatStatic, TERRAIN_DETAIL);
   const sinking: Isle[] = [];
   for (const s of isles) {
     const sinks = s.kind === 'diver' || s.kind === 'bar';
@@ -768,6 +821,7 @@ export function buildIslands(route: Route, theme: Theme, tier: 'high' | 'low'): 
     sinking.push(s);
     const mat = own(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0 }));
     s.terrainMat = mat;
+    if (tier === 'high') addSurfaceDetail(mat, TERRAIN_DETAIL);
     const mesh = new THREE.Mesh(own(g), mat);
     mesh.receiveShadow = true;
     s.root.add(mesh);
@@ -1260,6 +1314,7 @@ export function buildIslands(route: Route, theme: Theme, tier: 'high' | 'low'): 
   addSway(trunkMat, wind, 0.35, 1);
   addSway(crownMat, wind, 0.5, 1, 0.04);
   addSway(scrubMat, wind, 0.09, 1);
+  if (hi) addSurfaceDetail(boulderMat, ROCK_DETAIL);
   const instanced = (geo: THREE.BufferGeometry, mat: THREE.Material, ms: THREE.Matrix4[], cs: THREE.Color[] | null, parent: THREE.Object3D, cast: boolean) => {
     if (!ms.length) return;
     const im = new THREE.InstancedMesh(geo, mat, ms.length);
@@ -1269,7 +1324,9 @@ export function buildIslands(route: Route, theme: Theme, tier: 'high' | 'low'): 
     if (im.instanceColor) im.instanceColor.needsUpdate = true;
     im.castShadow = cast;
     im.receiveShadow = true;
-    im.frustumCulled = false;
+    // Culled per mesh against a bounding sphere of all its instances, padded for the wind sway.
+    im.computeBoundingSphere();
+    if (im.boundingSphere) im.boundingSphere.radius += 3;
     parent.add(im);
   };
   for (const [parent, b] of buckets) {
@@ -1291,6 +1348,7 @@ export function buildIslands(route: Route, theme: Theme, tier: 'high' | 'low'): 
   const signMat = own(new THREE.MeshStandardMaterial({ color: '#72e1cf', roughness: 0.5, emissive: '#1a4a44' }));
   const concreteMat = own(new THREE.MeshStandardMaterial({ color: '#b6b1a7', roughness: 0.95 }));
   const peakMat = own(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0, flatShading: true }));
+  if (tier === 'high') addSurfaceDetail(peakMat, ROCK_DETAIL);
   const unitBox = own(new THREE.BoxGeometry(1, 1, 1));
   const ringGeo = own(new THREE.TorusGeometry(0.2, 0.05, 8, 20));
   const M = (pos: THREE.Vector3, q = new THREE.Quaternion(), s = new THREE.Vector3(1, 1, 1)) => new THREE.Matrix4().compose(pos, q, s);

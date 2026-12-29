@@ -21,7 +21,9 @@ import { buildIslands, type IslandWorld } from './islands';
 import { CABLE_H, DECK_H, HANG_H, STOP_BEFORE_RING, WIND, cablePoint, cableTangent, landingSpots, outwardWorld, ringWorld } from './layout';
 import { SpriteKit, SpritePerson as Person, type ActionName } from './sprites';
 import { Plane } from './plane';
-import { createRenderer, type Tier } from './renderer';
+import { basePixelRatio, createRenderer, QUALITY, type Quality, type QualitySpec, type Tier } from './renderer';
+import { PostFX } from './post';
+import { Particles } from './particles';
 import { Ropes, type Span } from './ropes';
 import { Sea } from './sea';
 import type { Stage, StageEnv, TideView } from './stage';
@@ -66,6 +68,13 @@ export class WorldStage implements Stage {
   private route: Route | null = null;
   private index = -1;
   private time = 0;
+  private spec: QualitySpec;
+  private tier: Tier;
+  private post: PostFX | null = null;
+  private fx: Particles | null = null;
+  /** Adaptive resolution: a scale on the base pixel ratio, stepped down when frames run long and back up when not. */
+  private res = { scale: 1, ema: 16.7, slow: 0, fast: 0, last: 0, fps: 0, warm: 0 };
+  private readonly adaptive = !/[?&]adaptive=0\b/.test(location.search);
   private mode: 'title' | 'mission' = 'title';
   private walks = new Map<string, Walk>();
   private tmpColor = new THREE.Color();
@@ -86,10 +95,19 @@ export class WorldStage implements Stage {
    * `first` is the mission the title opens on: its islands are built and its crew loaded during the boot screen,
    * so the title is ready the moment it shows. Everyone else's sprite sheet follows in the background.
    */
-  constructor(private canvas: HTMLCanvasElement, private tier: Tier, env: StageEnv, private overlay: HTMLElement, progress: (p: number) => Promise<void>,
+  constructor(private canvas: HTMLCanvasElement, quality: Quality, env: StageEnv, private overlay: HTMLElement, progress: (p: number) => Promise<void>,
     private first?: { route: Route; teaching: Teaching; index: number }) {
     this.stageEnv = env;
-    this.renderer = createRenderer(canvas, tier);
+    this.spec = { ...QUALITY[quality] };
+    // QA switches to measure each effect on its own: ?post=0, ?particles=0, ?msaa=0..4
+    const q = location.search;
+    if (/[?&]post=0\b/.test(q)) this.spec.post = false;
+    if (/[?&]particles=0\b/.test(q)) this.spec.particles = 0;
+    const ms = /[?&]msaa=(\d)\b/.exec(q);
+    if (ms) this.spec.samples = +ms[1];
+    this.tier = this.spec.tier;
+    this.renderer = createRenderer(canvas, this.spec);
+    if (this.spec.post) this.post = new PostFX(this.renderer, this.spec.samples);
     this.rig = new CameraRig(canvas.clientWidth / Math.max(1, canvas.clientHeight));
     this.targetMark = this.makeTargetMark();
     this.dipEl = document.createElement('div');
@@ -107,6 +125,15 @@ export class WorldStage implements Stage {
 
   private async build(progress: (p: number) => Promise<void>): Promise<void> {
     this.env = new Env(this.scene, this.tier);
+    const sh = this.env.sun.shadow;
+    if (this.spec.shadowMap > 0 && this.env.sun.castShadow) {
+      sh.mapSize.set(this.spec.shadowMap, this.spec.shadowMap);
+      sh.radius = this.spec.shadowRadius;
+    } else this.env.sun.castShadow = false;
+    if (this.spec.particles > 0) {
+      this.fx = new Particles(this.spec.particles);
+      this.scene.add(this.fx.points);
+    }
     this.sea = new Sea(this.tier);
     this.scene.add(this.sea.mesh, this.ropes.group, this.targetMark);
     await progress(0.15);
@@ -372,15 +399,70 @@ export class WorldStage implements Stage {
     this.updateLabels(dt);
     // a reduced-motion story still is drawn once and then held
     if (this.still?.seq.done) this.still = null;
-    if (!this.lost && (!this.still || this.still.dirty)) {
-      this.renderer.render(this.scene, this.rig.active);
-      if (this.still) this.still.dirty = false;
+    if (this.fx) {
+      const on = !reduced && !this.rig.isOrtho;
+      this.fx.points.visible = on;
+      if (on) this.fx.update(dt, this.rig.active, level, this.renderer.domElement.height, this.rig.pose.fov);
     }
+    if (!this.lost && (!this.still || this.still.dirty)) {
+      this.draw();
+      if (this.still) this.still.dirty = false;
+    } else this.res.last = 0;
+  }
+
+  /** One frame: the post pass when the preset has it, else straight to the screen. Counts calls across both. */
+  private draw(): void {
+    this.renderer.info.reset();
+    if (this.post) this.post.render(this.scene, this.rig.active);
+    else this.renderer.render(this.scene, this.rig.active);
+    this.adapt();
+  }
+
+  /**
+   * Adaptive resolution with hysteresis. After 4 s of warm-up, a frame-time average over 24 ms for 3 s steps the
+   * pixel ratio down by 15 %; holding the display rate (under 18 ms) for 5 s steps it back up. The floor is 60 % of
+   * the base ratio; at the floor the bloom pass goes too, and it is the first thing to come back. Held stills are
+   * not timed.
+   */
+  private adapt(): void {
+    const now = performance.now();
+    const ms = this.res.last ? now - this.res.last : 0;
+    this.res.last = now;
+    if (!ms || ms > 1000) return;
+    const r = this.res;
+    // A single long frame (a shader compile, a new scene loading) stays out of the average, so a fast device is
+    // never stepped down for it; once the average itself is slow, long frames count toward the slow time.
+    const t = Math.min(ms, 250);
+    r.warm += t;
+    if (ms <= 100) r.ema += (ms - r.ema) * 0.05;
+    r.fps = 1000 / r.ema;
+    if (!this.adaptive || r.warm < 4000) return;
+    // (a 60 Hz display caps frames at 16.7 ms, so "fast" means holding the display rate)
+    if (r.ema > 24) { r.slow += t; r.fast = 0; } else if (r.ema < 18) { r.fast += t; r.slow = 0; } else { r.slow = 0; r.fast = 0; }
+    if (r.slow > 3000) {
+      r.slow = 0;
+      if (r.scale > 0.6) { r.scale = Math.max(0.6, r.scale - 0.15); this.resize(); }
+      else if (this.post) { this.post.dispose(); this.post = null; }
+    } else if (r.fast > 5000) {
+      r.fast = 0;
+      if (!this.post && this.spec.post) { this.post = new PostFX(this.renderer, this.spec.samples); this.resize(); }
+      else if (r.scale < 1) { r.scale = Math.min(1, r.scale + 0.15); this.resize(); }
+    }
+  }
+
+  /** Render statistics for QA and the debug overlay. */
+  stats(): { quality: Quality; post: boolean; pixelRatio: number; scale: number; fps: number; calls: number; triangles: number; geometries: number; textures: number; programs: number } {
+    const i = this.renderer.info;
+    return { quality: this.spec.quality, post: !!this.post, pixelRatio: this.renderer.getPixelRatio(), scale: this.res.scale, fps: Math.round(this.res.fps),
+      calls: i.render.calls, triangles: i.render.triangles, geometries: i.memory.geometries, textures: i.memory.textures, programs: i.programs?.length ?? 0 };
   }
 
   resize(): void {
     const w = this.canvas.clientWidth || window.innerWidth, h = this.canvas.clientHeight || window.innerHeight;
+    this.renderer.setPixelRatio(basePixelRatio() * this.res.scale);
     this.renderer.setSize(w, h, false);
+    const buf = this.renderer.domElement;
+    this.post?.setSize(buf.width, buf.height);
     this.rig.setAspect(w / Math.max(1, h));
     if (this.still) this.still.dirty = true;
   }
@@ -923,7 +1005,7 @@ export class WorldStage implements Stage {
     });
     tl.at(q, 11.8, () => {
       const sb = (this.islands as IslandWorld).sandbarWorld(V());
-      this.sea.addRing(sb.x, sb.z);
+      this.splash(sb.x, sb.z);
       this.stageEnv.sfx('tideRush', { gain: 0.6 });
     });
     // The water comes up and stays up (the story's next beats keep it there); the divers stay on dry sand, safe.
@@ -1388,7 +1470,7 @@ export class WorldStage implements Stage {
       }, easeOut);
       q.at(dur + 0.6, () => {
         const h = this.ropes.hook.position;
-        this.sea.addRing(h.x, h.z);
+        this.splash(h.x, h.z);
         this.stageEnv.sfx('splashRing');
         // Ease back to show the gap.
         const p = this.rig.pose.pos.clone().addScaledVector(g.dir, -7).add(V(0, 4, 0));
@@ -1405,7 +1487,7 @@ export class WorldStage implements Stage {
     }, easeOut);
     q.at(dur + 0.7, () => {
       const p = g.B.clone().addScaledVector(g.dir, -2.5);
-      this.sea.addRing(p.x, p.z);
+      this.splash(p.x, p.z);
       this.stageEnv.sfx('slackSplash');
     });
     q.at(dur + 0.85, () => failed());
@@ -1671,7 +1753,7 @@ export class WorldStage implements Stage {
       const diver = this.person(failure.name as string);
       diver.setClipped(true);
       diver.setAction('frantic', 0.15);
-      this.sea.addRing(land.x, land.z);
+      this.splash(land.x, land.z);
     });
     q.at(0.5, () => this.burst('!!', this.headOf(failure.name as string)));
     this.react(q, failure.name as string, 0.5, 'hop');
@@ -1756,6 +1838,12 @@ export class WorldStage implements Stage {
     this.placeAll(st);
   }
 
+  /** A ripple ring on the sea plus a spray puff (the puff only where the preset has particles). */
+  private splash(x: number, z: number): void {
+    this.sea.addRing(x, z);
+    if (!isReduced()) this.fx?.splash(x, z, this.sea.level);
+  }
+
   // ------------------------------------------------------------------ context loss
   private onLost = (e: Event) => {
     e.preventDefault();
@@ -1786,6 +1874,8 @@ export class WorldStage implements Stage {
     this.sea?.dispose();
     this.env?.dispose();
     this.ropes.dispose();
+    this.post?.dispose();
+    this.fx?.dispose();
     this.renderer.dispose();
     void this.finaleCrowd;
   }

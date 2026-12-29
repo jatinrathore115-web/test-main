@@ -12,7 +12,7 @@ import { teachingFor } from './game/teaching';
 import { h } from './ui/dom';
 import { MapStage } from './ui/mapstage';
 import { PlaytestPanel } from './ui/playtest';
-import { probeWebGL2, pickTier } from './world/renderer';
+import { probeWebGL2, pickQuality } from './world/renderer';
 import type { Stage, StageEnv } from './world/stage';
 import { WorldStage } from './world/world';
 
@@ -72,7 +72,7 @@ async function boot(): Promise<void> {
       try {
         const env: StageEnv = { say: () => undefined, sfx: () => undefined, loop: () => undefined };
         const start = Math.min(routes.length - 1, Math.max(0, ctrl.state.continueMission ?? 0));
-        world = new WorldStage(canvas, pickTier(), env, floatLayer, (p) => step(0.3 + p * 0.6, p < 0.5 ? 'loadCrew' : 'loadShaders'),
+        world = new WorldStage(canvas, pickQuality(), env, floatLayer, (p) => step(0.3 + p * 0.6, p < 0.5 ? 'loadCrew' : 'loadShaders'),
           { route: routes[start], teaching: teaching[start], index: start });
         await (world as WorldStage).ready;
       } catch (e) {
@@ -136,6 +136,7 @@ async function boot(): Promise<void> {
       stats: () => ({ ...director.stats, listeners: director.listenerCount() }),
       skip: () => (document.querySelector('[data-testid="skip"]') as HTMLButtonElement | null)?.click(),
       loseContext: () => (world as WorldStage | null)?.debugLoseContext(),
+      render: () => (world as WorldStage | null)?.stats() ?? null,
     };
   }
 }
