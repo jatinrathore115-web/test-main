@@ -26,7 +26,7 @@ void main() {
   // Soft knee above the threshold. Warm, saturated light (lamp, beacons, sunset) blooms more than sunlit white
   // sand or foam, so the beach does not haze over.
   float k = smoothstep(uThreshold, 1.0, hi);
-  float w = k * mix(0.45, 1.0, sat);
+  float w = k * mix(0.22, 1.0, sat);
   gl_FragColor = vec4(c * w, 1.0);
 }`;
 
@@ -43,6 +43,11 @@ void main() {
   c += texture2D(tSrc, vUv - uDir * 3.2307692308).rgb * 0.0702702703;
   gl_FragColor = vec4(c, 1.0);
 }`;
+
+const COPY = /* glsl */ `
+uniform sampler2D tScene;
+varying vec2 vUv;
+void main() { gl_FragColor = vec4(texture2D(tScene, vUv).rgb, 1.0); }`;
 
 const COMPOSE = /* glsl */ `
 uniform sampler2D tScene;
@@ -97,6 +102,7 @@ export class PostFX {
   private bright: THREE.ShaderMaterial;
   private blur: THREE.ShaderMaterial;
   private compose: THREE.ShaderMaterial;
+  private copy: THREE.ShaderMaterial;
 
   constructor(private renderer: THREE.WebGLRenderer, samples: number) {
     this.scene = target(2, 2, samples, true);
@@ -122,6 +128,7 @@ export class PostFX {
       uLift: { value: new THREE.Vector3(-0.004, 0.0, 0.012) },
       uGain: { value: new THREE.Vector3(0.012, 0.006, -0.008) },
     });
+    this.copy = pass(COPY, { tScene: { value: this.scene.texture } });
     this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.compose);
     this.quad.frustumCulled = false;
     this.quadScene.add(this.quad);
@@ -134,8 +141,9 @@ export class PostFX {
     this.scene.setSize(w, h);
     const hw = Math.max(1, w >> 1), hh = Math.max(1, h >> 1);
     const qw = Math.max(1, w >> 2), qh = Math.max(1, h >> 2);
-    this.a1.setSize(hw, hh);
-    this.a2.setSize(hw, hh);
+    this.a1.setSize(qw, qh);
+    this.a2.setSize(qw, qh);
+    void hw; void hh;
     this.b1.setSize(qw, qh);
     this.b2.setSize(qw, qh);
   }
@@ -156,25 +164,30 @@ export class PostFX {
     this.draw(this.blur, src);
   }
 
-  render(scene: THREE.Scene, camera: THREE.Camera): void {
+  /**
+   * Draw one frame. `graded` false is a plain copy of the scene target: the same picture as drawing straight to
+   * the screen, antialiased by the target's multisampling (the canvas then needs none of its own).
+   */
+  render(scene: THREE.Scene, camera: THREE.Camera, graded = true): void {
     const r = this.renderer;
     r.setRenderTarget(this.scene);
     r.render(scene, camera);
-    // bright pass at half resolution, then two blur octaves (half and quarter) for a wide, soft glow
+    if (!graded) { this.draw(this.copy, null); return; }
+    // bright pass straight to quarter resolution (4 taps keep thin glints), then two blur widths there
     this.bright.uniforms.tSrc.value = this.scene.texture;
-    this.bright.uniforms.uTexel.value.set(1 / this.scene.width, 1 / this.scene.height);
-    this.draw(this.bright, this.a1);
-    this.blurInto(this.a1, this.a2, 1);
-    this.blur.uniforms.tSrc.value = this.a1.texture;
+    this.bright.uniforms.uTexel.value.set(2 / this.scene.width, 2 / this.scene.height);
+    this.draw(this.bright, this.b1);
+    this.blurInto(this.b1, this.b2, 1);
+    this.blur.uniforms.tSrc.value = this.b1.texture;
     this.blur.uniforms.uDir.value.set(0, 0);
-    this.draw(this.blur, this.b1);
-    this.blurInto(this.b1, this.b2, 1.5);
+    this.draw(this.blur, this.a1);
+    this.blurInto(this.a1, this.a2, 2.2);
     this.draw(this.compose, null);
   }
 
   dispose(): void {
     for (const t of [this.scene, this.a1, this.a2, this.b1, this.b2]) t.dispose();
-    for (const m of [this.bright, this.blur, this.compose]) m.dispose();
+    for (const m of [this.bright, this.blur, this.compose, this.copy]) m.dispose();
     this.quad.geometry.dispose();
   }
 }

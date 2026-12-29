@@ -6,9 +6,10 @@ import * as THREE from 'three';
 export type Tier = 'high' | 'low';
 
 /**
- * Render quality preset. `Tier` still picks the geometry and effect counts (medium builds the same world as high);
- * the preset adds what costs fill rate: shadow map size and softness, the bloom and grade pass, multisampling and
- * ambient particles. Pick with ?tier=high|medium|low, otherwise from the device.
+ * Render quality preset. `Tier` still picks the geometry and effect counts (medium builds the same world as high).
+ * Shadow softness, the bloom and grade pass, its multisampling and the particles belong to the visual prototype
+ * (look.ts) and apply only while it is on screen; the classic look is the same on high and medium.
+ * Pick with ?tier=high|medium|low, otherwise from the device.
  */
 export type Quality = 'high' | 'medium' | 'low';
 
@@ -29,7 +30,7 @@ export interface QualitySpec {
 
 export const QUALITY: Record<Quality, QualitySpec> = {
   high: { quality: 'high', tier: 'high', shadowMap: 2048, shadowRadius: 3, post: true, samples: 4, particles: 160 },
-  medium: { quality: 'medium', tier: 'high', shadowMap: 1024, shadowRadius: 2, post: true, samples: 2, particles: 80 },
+  medium: { quality: 'medium', tier: 'high', shadowMap: 2048, shadowRadius: 2, post: true, samples: 2, particles: 80 },
   low: { quality: 'low', tier: 'low', shadowMap: 0, shadowRadius: 0, post: false, samples: 0, particles: 0 },
 };
 
@@ -74,9 +75,9 @@ export function basePixelRatio(): number {
   return Math.min(window.devicePixelRatio || 1, isMobile() ? 1.5 : 2);
 }
 
-export function createRenderer(canvas: HTMLCanvasElement, spec: QualitySpec): THREE.WebGLRenderer {
-  // With the post pass on, the scene target multisamples, so the canvas itself needs no antialiasing.
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: spec.tier === 'high' && !spec.post, powerPreference: 'high-performance', alpha: false, stencil: false });
+/** `ownAA` false: frames go through a multisampled target (the post pass), so the canvas skips its own MSAA. */
+export function createRenderer(canvas: HTMLCanvasElement, spec: QualitySpec, ownAA = true): THREE.WebGLRenderer {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: spec.tier === 'high' && ownAA, powerPreference: 'high-performance', alpha: false, stencil: false });
   renderer.setPixelRatio(basePixelRatio());
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;

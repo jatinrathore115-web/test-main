@@ -24,6 +24,7 @@ import { Plane } from './plane';
 import { basePixelRatio, createRenderer, QUALITY, type Quality, type QualitySpec, type Tier } from './renderer';
 import { PostFX } from './post';
 import { Particles } from './particles';
+import { LOOK, PROTO_MISSION_INDEX, PROTO_OPT_IN } from './look';
 import { Ropes, type Span } from './ropes';
 import { Sea } from './sea';
 import type { Stage, StageEnv, TideView } from './stage';
@@ -75,6 +76,8 @@ export class WorldStage implements Stage {
   /** Adaptive resolution: a scale on the base pixel ratio, stepped down when frames run long and back up when not. */
   private res = { scale: 1, ema: 16.7, slow: 0, fast: 0, last: 0, fps: 0, warm: 0 };
   private readonly adaptive = !/[?&]adaptive=0\b/.test(location.search);
+  /** The visual prototype is on screen (see look.ts): Mission 1 during play, only with ?look=proto. */
+  private protoOn = false;
   private mode: 'title' | 'mission' = 'title';
   private walks = new Map<string, Walk>();
   private tmpColor = new THREE.Color();
@@ -106,8 +109,11 @@ export class WorldStage implements Stage {
     const ms = /[?&]msaa=(\d)\b/.exec(q);
     if (ms) this.spec.samples = +ms[1];
     this.tier = this.spec.tier;
-    this.renderer = createRenderer(canvas, this.spec);
-    if (this.spec.post) this.post = new PostFX(this.renderer, this.spec.samples);
+    // With the prototype in the URL every frame goes through the multisampled post target (a plain copy outside
+    // Mission 1), so the canvas does not pay for antialiasing a second time.
+    const viaPost = PROTO_OPT_IN && this.spec.post && this.spec.tier === 'high';
+    this.renderer = createRenderer(canvas, this.spec, !viaPost);
+    if (viaPost) this.post = new PostFX(this.renderer, this.spec.samples);
     this.rig = new CameraRig(canvas.clientWidth / Math.max(1, canvas.clientHeight));
     this.targetMark = this.makeTargetMark();
     this.dipEl = document.createElement('div');
@@ -125,12 +131,8 @@ export class WorldStage implements Stage {
 
   private async build(progress: (p: number) => Promise<void>): Promise<void> {
     this.env = new Env(this.scene, this.tier);
-    const sh = this.env.sun.shadow;
-    if (this.spec.shadowMap > 0 && this.env.sun.castShadow) {
-      sh.mapSize.set(this.spec.shadowMap, this.spec.shadowMap);
-      sh.radius = this.spec.shadowRadius;
-    } else this.env.sun.castShadow = false;
-    if (this.spec.particles > 0) {
+    if (this.spec.shadowMap === 0) this.env.sun.castShadow = false;
+    if (this.spec.particles > 0 && PROTO_OPT_IN) {
       this.fx = new Particles(this.spec.particles);
       this.scene.add(this.fx.points);
     }
@@ -399,8 +401,10 @@ export class WorldStage implements Stage {
     this.updateLabels(dt);
     // a reduced-motion story still is drawn once and then held
     if (this.still?.seq.done) this.still = null;
+    this.setProto(PROTO_OPT_IN && this.mode === 'mission' && this.index === PROTO_MISSION_INDEX && this.tier === 'high');
+    LOOK.uSea.value = level;
     if (this.fx) {
-      const on = !reduced && !this.rig.isOrtho;
+      const on = this.protoOn && !reduced && !this.rig.isOrtho;
       this.fx.points.visible = on;
       if (on) this.fx.update(dt, this.rig.active, level, this.renderer.domElement.height, this.rig.pose.fov);
     }
@@ -413,14 +417,31 @@ export class WorldStage implements Stage {
   /** One frame: the post pass when the preset has it, else straight to the screen. Counts calls across both. */
   private draw(): void {
     this.renderer.info.reset();
-    if (this.post) this.post.render(this.scene, this.rig.active);
+    if (this.post) this.post.render(this.scene, this.rig.active, this.protoOn);
     else this.renderer.render(this.scene, this.rig.active);
-    this.adapt();
+    if (this.protoOn) this.adapt();
   }
 
   /**
-   * Adaptive resolution with hysteresis. After 4 s of warm-up, a frame-time average over 24 ms for 3 s steps the
-   * pixel ratio down by 15 %; holding the display rate (under 18 ms) for 5 s steps it back up. The floor is 60 % of
+   * Switch the prototype look on or off: shader branches (LOOK.uProto), soft shadows, warmer light, the bloom and
+   * grade pass, particles and adaptive resolution. Off, every one of them is back to the classic setting.
+   */
+  private setProto(on: boolean): void {
+    if (on === this.protoOn) return;
+    this.protoOn = on;
+    LOOK.uProto.value = on ? 1 : 0;
+    this.env.proto = on;
+    this.env.sun.shadow.radius = on ? this.spec.shadowRadius : 1;
+    if (!on) {
+      Object.assign(this.res, { slow: 0, fast: 0, last: 0, warm: 0 });
+      if (this.res.scale !== 1) { this.res.scale = 1; this.resize(); }
+    }
+    if (this.still) this.still.dirty = true;
+  }
+
+  /**
+   * Adaptive resolution with hysteresis. After 4 s of warm-up, a frame-time average over 19 ms (under about 52 fps) for
+   * 3 s steps the pixel ratio down by 15 %; holding the display rate (under 17.5 ms) for 5 s steps it back up. The floor is 60 % of
    * the base ratio; at the floor the bloom pass goes too, and it is the first thing to come back. Held stills are
    * not timed.
    */
@@ -438,14 +459,14 @@ export class WorldStage implements Stage {
     r.fps = 1000 / r.ema;
     if (!this.adaptive || r.warm < 4000) return;
     // (a 60 Hz display caps frames at 16.7 ms, so "fast" means holding the display rate)
-    if (r.ema > 24) { r.slow += t; r.fast = 0; } else if (r.ema < 18) { r.fast += t; r.slow = 0; } else { r.slow = 0; r.fast = 0; }
+    if (r.ema > 19) { r.slow += t; r.fast = 0; } else if (r.ema < 17.5) { r.fast += t; r.slow = 0; } else { r.slow = 0; r.fast = 0; }
     if (r.slow > 3000) {
       r.slow = 0;
       if (r.scale > 0.6) { r.scale = Math.max(0.6, r.scale - 0.15); this.resize(); }
       else if (this.post) { this.post.dispose(); this.post = null; }
     } else if (r.fast > 5000) {
       r.fast = 0;
-      if (!this.post && this.spec.post) { this.post = new PostFX(this.renderer, this.spec.samples); this.resize(); }
+      if (!this.post && this.spec.post && PROTO_OPT_IN) { this.post = new PostFX(this.renderer, this.spec.samples); this.resize(); }
       else if (r.scale < 1) { r.scale = Math.min(1, r.scale + 0.15); this.resize(); }
     }
   }
@@ -1841,7 +1862,7 @@ export class WorldStage implements Stage {
   /** A ripple ring on the sea plus a spray puff (the puff only where the preset has particles). */
   private splash(x: number, z: number): void {
     this.sea.addRing(x, z);
-    if (!isReduced()) this.fx?.splash(x, z, this.sea.level);
+    if (this.protoOn && !isReduced()) this.fx?.splash(x, z, this.sea.level);
   }
 
   // ------------------------------------------------------------------ context loss

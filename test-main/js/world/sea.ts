@@ -6,6 +6,7 @@
 
 import * as THREE from 'three';
 import { WIND } from './layout';
+import { LOOK } from './look';
 
 const RINGS = 8;
 
@@ -72,6 +73,7 @@ const FRAG = /* glsl */ `
   uniform float uDetail;
   uniform vec4 uRings[${RINGS}];
   uniform vec3 uDeep; uniform vec3 uMid; uniform vec3 uTurq; uniform vec3 uShallow;
+  uniform float uProto;
   varying vec3 vWorld;
   varying vec2 vSlope;
 
@@ -99,6 +101,18 @@ const FRAG = /* glsl */ `
       g += ngrad(vWorld.xz * 0.9 + vec2(-w.y, w.x) * uTime * 0.45) * 0.025;
       g *= detailFade;
     }
+    // [prototype] a broad swell texture that still reads from the gameplay camera high above the islands
+    vec2 gM = vec2(0.0);
+    if (uProto > 0.5) {
+      float mf = smoothstep(30.0, 180.0, dist) * (1.0 - smoothstep(1100.0, 2600.0, dist));
+      // wind frame: crests run across the wind, so the pattern is stretched along them
+      vec2 wf = vec2(dot(vWorld.xz, w), dot(vWorld.xz, vec2(-w.y, w.x)));
+      vec2 g1 = ngrad(wf * vec2(0.075, 0.028) - vec2(uTime * 0.11, 0.0));
+      vec2 g2 = ngrad(wf * vec2(0.16, 0.07) + vec2(-uTime * 0.17, uTime * 0.03) + 7.3);
+      vec2 gw = g1 * vec2(0.075, 0.028) * 9.0 + g2 * vec2(0.16, 0.07) * 3.5;
+      gM = (w * gw.x + vec2(-w.y, w.x) * gw.y) * mf;
+      g += gM * 0.08;
+    }
     vec3 N = normalize(vec3(-(vSlope.x + g.x), 1.0, -(vSlope.y + g.y)));
 
     // depth and reef from the shore map
@@ -116,6 +130,15 @@ const FRAG = /* glsl */ `
     col = mix(col, uShallow, smoothstep(0.66, 0.9, depthT));
     // atoll lagoon: the shore map's G is the shallow reef platform (soft edge, 0.5 at the reef edge)
     col = mix(col, uTurq * 1.04, smoothstep(0.35, 0.75, reef) * 0.55 * (1.0 - smoothstep(0.7, 0.95, depthT)));
+    if (uProto > 0.5) {
+      // [prototype] open water is never one flat blue: slow drifting patches of depth and current
+      float dv = vnoise(vWorld.xz * 0.0035 + uTime * 0.004) * 0.6 + vnoise(vWorld.xz * 0.012 - uTime * 0.006) * 0.4;
+      col *= mix(1.0, 0.88 + 0.22 * dv, 1.0 - smoothstep(0.08, 0.35, depthT));
+      // a darker rim where the reef shelf drops away gives the shallows a crisp, readable edge
+      col *= 1.0 - 0.22 * (1.0 - smoothstep(0.0, 0.1, abs(depthT - 0.17)));
+      // clearer, more saturated shallows instead of a milky ring
+      col = mix(col, vec3(0.035, 0.42, 0.44), smoothstep(0.42, 0.7, depthT) * (1.0 - smoothstep(0.95, 0.985, depthT)) * 0.6);
+    }
     // sandy reef floor showing through
     col += vec3(0.05, 0.045, 0.02) * reef * vnoise(vWorld.xz * 0.08);
     // coral and weed patches on the seabed, muted by the water above them (sand, olive, dusty rose, grey-green)
@@ -127,11 +150,29 @@ const FRAG = /* glsl */ `
       col = mix(col, col * tint * 0.9, clamp(cm, 0.0, 1.0) * 0.7);
     }
 
+    // [prototype] caustics: sunlight focused by the ripples dances over the shallow floor
+    if (uProto > 0.5) {
+      float sm = smoothstep(0.3, 0.62, depthT) * (1.0 - smoothstep(0.93, 0.975, depthT));
+      if (sm > 0.001) {
+        vec2 cp = vWorld.xz * 0.3;
+        float c1 = 1.0 - abs(vnoise(cp + vec2(uTime * 0.22, uTime * 0.14)) * 2.0 - 1.0);
+        float c2 = 1.0 - abs(vnoise(cp * 1.41 - vec2(uTime * 0.16, -uTime * 0.12) + 5.2) * 2.0 - 1.0);
+        float caus = pow(c1, 5.0) * 0.6 + pow(c2, 5.0) * 0.4;
+        col += vec3(0.62, 0.95, 0.9) * caus * 0.24 * sm * (0.6 + 0.4 * uSunColor.g);
+      }
+    }
     // diffuse light and moving cloud shadows
     float lambert = 0.62 + 0.38 * max(dot(N, uSunDir), 0.0);
     float cloud = vnoise(vWorld.xz * 0.0045 - w * uTime * 0.012) * 0.7 + vnoise(vWorld.xz * 0.011 - w * uTime * 0.02) * 0.3;
     float shadow = mix(1.0, 0.72, smoothstep(0.55, 0.78, cloud));
     col *= lambert * shadow;
+    if (uProto > 0.5) {
+      // [prototype] swell faces turned to the sun brighten, the backs darken: wave texture seen from above
+      vec2 sxz = normalize(uSunDir.xz + vec2(1e-3));
+      float sheen = clamp(dot(gM, sxz), -1.0, 1.0);
+      col *= 1.0 + sheen * 0.16;
+      col += uSky * max(sheen, 0.0) * 0.05 * (1.0 - depthT);
+    }
     col *= mix(vec3(1.0), vec3(1.0, 0.92, 0.84), clamp(uDay - 0.6, 0.0, 0.8));
 
     // Fresnel sky reflection (cheap approximation) and sun glint
@@ -149,8 +190,23 @@ const FRAG = /* glsl */ `
     float band = smoothstep(th - 0.055 - lap * 0.035, th, shore) * (1.0 - smoothstep(0.978, 0.996, shore));
     float foamTex = smoothstep(0.35, 0.8, vnoise(vWorld.xz * 0.9 + vec2(uTime * 0.25, -uTime * 0.2)));
     float foam = band * (0.45 + 0.55 * foamTex) * (0.75 + 0.25 * clamp(uTide, 0.0, 1.2));
+    if (uProto > 0.5) {
+      // [prototype] a crisp lace of surf hugging the beach (about a metre), so the lagoon reads clear turquoise
+      float th2 = 0.955 - uTide * 0.01;
+      float lace = smoothstep(th2 - 0.018 - lap * 0.014, th2, shore) * (1.0 - smoothstep(0.978, 0.996, shore));
+      float lt = smoothstep(0.3, 0.7, vnoise(vWorld.xz * 1.3 + vec2(uTime * 0.3, -uTime * 0.22)));
+      foam = lace * (0.55 + 0.45 * lt) + band * 0.12 * foamTex;
+    }
     // whitecaps far from shore are very sparse
-    foam += smoothstep(0.92, 0.98, vnoise(vWorld.xz * 0.06 + w * uTime * 0.3)) * 0.12 * (1.0 - depthT);
+    if (uProto > 0.5) {
+      // [prototype] whitecaps as short streaks on the swell crests, not grid-aligned blobs
+      vec2 cf = vec2(dot(vWorld.xz, w), dot(vWorld.xz, vec2(-w.y, w.x)));
+      float cap = vnoise(cf * vec2(0.22, 0.07) - vec2(uTime * 0.35, 0.0)) * 0.6 + vnoise(cf * vec2(0.5, 0.2) + 3.1) * 0.4;
+      float crest = clamp(dot(gM, normalize(uSunDir.xz + vec2(1e-3))) * 1.5 + 0.5, 0.0, 1.0);
+      foam += smoothstep(0.86, 0.93, cap) * 0.16 * crest * crest * (1.0 - smoothstep(0.05, 0.3, depthT));
+    } else {
+      foam += smoothstep(0.92, 0.98, vnoise(vWorld.xz * 0.06 + w * uTime * 0.3)) * 0.12 * (1.0 - depthT);
+    }
     // a soft line of breakers where the ocean swell meets the reef edge
     if (uShoreRect.w > 0.5) {
       float edge = 1.0 - smoothstep(0.0, 0.2, abs(reef - 0.42));
@@ -212,6 +268,7 @@ export class Sea {
         uMid: { value: new THREE.Color('#17689f') },
         uTurq: { value: new THREE.Color('#25c0c6') },
         uShallow: { value: new THREE.Color('#aef0e3') },
+        uProto: LOOK.uProto,
       },
       vertexShader: VERT,
       fragmentShader: FRAG,

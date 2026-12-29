@@ -79,6 +79,8 @@ export class Particles {
   private next = 0;
   private tmp = new THREE.Vector3();
   private fwd = new THREE.Vector3();
+  /** Low sea mist in the ambient mix (off in gameplay: it hid the islands players aim at). */
+  mist = false;
 
   constructor(count: number) {
     this.n = Math.max(1, count);
@@ -163,13 +165,15 @@ export class Particles {
     camera.getWorldDirection(this.fwd);
     // high cameras (the chart, the flight) see no ground haze or leaves
     const low = cam.y < 60;
-    this.spawnAcc += dt * (low ? this.n / 6 : 0);
+    this.spawnAcc += dt * (low ? this.n / 12 : 0);
     while (this.spawnAcc >= 1) {
       this.spawnAcc -= 1;
       const ahead = 12 + this.rnd() * 55;
       const c = this.tmp.copy(cam).addScaledVector(this.fwd, ahead);
       const x = c.x + (this.rnd() - 0.5) * ahead * 1.2, z = c.z + (this.rnd() - 0.5) * ahead * 1.2;
-      if (this.rnd() < 0.62) {
+      // Mist is off: drifting between the camera and an island it washed out the rope's target (review of the
+      // Mission 1 prototype). Leaves and spray stay.
+      if (this.mist && this.rnd() < 0.62) {
         this.spawn(Kind.Mist, x, sea + 0.3 + this.rnd() * 1.4, z, WIND.x * 0.6, 0.02, WIND.z * 0.6, 6 + this.rnd() * 5, 16 + this.rnd() * 18);
       } else {
         this.spawn(Kind.Leaf, x, sea + 2 + this.rnd() * 7, z, WIND.x * 2.4 + (this.rnd() - 0.5), -0.25, WIND.z * 2.4 + (this.rnd() - 0.5), 4 + this.rnd() * 3, 0.55 + this.rnd() * 0.35);

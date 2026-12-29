@@ -91,6 +91,11 @@ export class Env {
   private shadowRadius = 60;
   private puffTex: THREE.CanvasTexture;
   private cloudMats: THREE.SpriteMaterial[] = [];
+  /** Prototype look (see look.ts): warmer bounce light, a touch more sun, clouds that never block a top-down view. */
+  proto = false;
+  private cloudFade = 1;
+  private readonly bounce = new THREE.Color('#b59a68');
+  private readonly camDir = new THREE.Vector3();
   private clouds: Cloud[] = [];
   private deck: Cloud[] = [];
   private deckOn = false;
@@ -178,6 +183,12 @@ export class Env {
     c(a.hemiSky, b.hemiSky, this.hemi.color);
     c(a.hemiGround, b.hemiGround, this.hemi.groundColor);
     this.hemi.intensity = a.hemiI + (b.hemiI - a.hemiI) * u;
+    if (this.proto) {
+      // light bounced off sand and reef warms the undersides; the key light gets a little more punch
+      this.hemi.groundColor.lerp(this.bounce, 0.55);
+      this.sun.intensity *= 1.08;
+      this.hemi.intensity *= 1.05;
+    }
     c(a.zenith, b.zenith, this._zenith);
     c(a.horizon, b.horizon, this._sky);
     this._fog.copy(this._sky).lerp(this._zenith, 0.12);
@@ -315,6 +326,14 @@ export class Env {
   // ------------------------------------------------------------------ frame
   update(dt: number, time: number, camera: THREE.Camera): void {
     this.sky.position.copy(camera.position);
+    // Seen from high above, low cloud puffs read as grey smudges over the play area; the prototype fades them out
+    // as the camera tips down (their shadows still drift over the sea).
+    camera.getWorldDirection(this.camDir);
+    const fade = this.proto ? 1 - THREE.MathUtils.smoothstep(-this.camDir.y, 0.5, 0.78) : 1;
+    if (Math.abs(fade - this.cloudFade) > 0.01) {
+      this.cloudFade = fade;
+      for (const m of this.cloudMats) m.opacity = 0.92 * fade;
+    }
     const wx = WIND.x, wz = WIND.z;
     const range = this.cloudRange;
     const cx = camera.position.x, cz = camera.position.z;
