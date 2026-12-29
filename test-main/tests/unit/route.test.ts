@@ -35,13 +35,12 @@ describe('ordered edge arrays', () => {
       expect(r.edges.map((e) => e.number)).toEqual(r.edges.map((_, i) => i + 1));
     }
   });
-  it('pickups are five distinct people in route order with strictly increasing deadlines', () => {
+  it('pickups are five distinct people in route order; one mission clock per route', () => {
     expect(palm.pickups.map((p) => p.name)).toEqual(['Jatin', 'Karan', 'Tarun', 'Aman', 'Rishi']);
     expect(kite.pickups.map((p) => p.name)).toEqual(['Nia', 'Leo', 'Zia', 'Ash', 'Mia']);
     expect(twin.pickups.map((p) => p.name)).toEqual(['Rio', 'Ira', 'Max', 'Ana', 'Tej']);
     for (const r of routes) {
-      expect(r.pickups.map((p) => p.deadline)).toEqual(r.deadlines.slice(0, 5));
-      expect(r.baseCutoff).toBe(r.deadlines[5]);
+      expect(r.baseCutoff).toBe(r.mission.missionSec);
     }
   });
   it('outward normals point away from the interior', () => {
@@ -65,7 +64,7 @@ describe('validation', () => {
   it('rejects self-intersection', () => expect(bad({ points: [[16, 11], [16, 6], [12, 6], [12, 0], [3, 0], [3, 6], [20, 6], [0, 11]] })).toThrow(RouteError));
   it('rejects repeated names', () => expect(bad({ occupants: ['base', 'Jatin', 'relay', 'Jatin', 'Tarun', 'relay', 'Aman', 'Rishi'] })).toThrow(/unique/));
   it('rejects the wrong number of pickups', () => expect(bad({ occupants: ['base', 'Jatin', 'relay', 'relay', 'Tarun', 'relay', 'Aman', 'Rishi'] })).toThrow(/five/));
-  it('rejects non-increasing deadlines', () => expect(bad({ deadlinesSec: [90, 90, 120, 135, 150, 165] })).toThrow(/increase/));
+  it('rejects a missing or non-positive mission clock', () => { expect(bad({ missionSec: 0 })).toThrow(/missionSec/); expect(bad({ missionSec: Number.NaN })).toThrow(/missionSec/); });
   it('rejects a guide that is an outside edge or not interior', () => {
     expect(bad({ guides: [[1, 2]] })).toThrow(/outside edge/);
     expect(bad({ guides: [[0, 3]] })).toThrow(RouteError);

@@ -150,9 +150,9 @@ describe('logic review regressions', () => {
   });
 
   it('a replay does not announce "next drop", and no lesson line gives the thinking away before the question', () => {
-    expect(transitionCues(1, 's17KiteLine', true)).toEqual([]);
-    expect(transitionCues(0, null, true)).toEqual([]);
-    expect(transitionCues(1, 's17KiteLine').map((x) => x.key)).toEqual(['voNextKite']);
+    expect(transitionCues(1, true)).toEqual([]);
+    expect(transitionCues(0, true)).toEqual([]);
+    expect(transitionCues(1).map((x) => x.key)).toEqual(['voNextKite']);
   });
 
   it('the opening story plays once; Watch story replays it and returns home', () => {

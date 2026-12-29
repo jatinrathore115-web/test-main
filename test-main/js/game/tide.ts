@@ -1,4 +1,4 @@
-// The rising tide, derived from the active clock and each island's absolute deadline.
+// The rising tide, derived from the active clock and the one mission deadline.
 
 import type { Route } from './route';
 
@@ -9,7 +9,7 @@ export interface Urgent {
   kind: 'pickup' | 'base';
   /** Next unrescued diver, or null for Base. */
   name: string | null;
-  /** Index into route.deadlines. */
+  /** Pickup index 0..4, or 5 for Base. */
   index: number;
 }
 

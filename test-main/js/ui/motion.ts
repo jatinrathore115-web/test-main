@@ -18,8 +18,19 @@ export function prefersReducedMotion(): boolean {
   return !!media?.matches;
 }
 
+let fullMotion = 0;
+
 export function isReduced(): boolean {
-  return reduced || prefersReducedMotion();
+  return fullMotion === 0 && (reduced || prefersReducedMotion());
+}
+
+/**
+ * Run fn as if reduced motion were off. Used to work out where a film would be at a given moment (the reduced-motion
+ * story shows single still frames of it), never to move anything on screen.
+ */
+export function withFullMotion<T>(fn: () => T): T {
+  fullMotion++;
+  try { return fn(); } finally { fullMotion--; }
 }
 
 const d = (sec: number) => (isReduced() ? 0 : sec);

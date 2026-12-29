@@ -10,11 +10,11 @@ import { METRES_PER_UNIT, type Route } from '../game/route';
 import { easeIn, easeInOut, easeOut, Seq } from '../game/sequence';
 import { Timeline } from '../game/beats';
 import { RayIndex } from './rayindex';
-import { FINALE_CUES, INTRO_CUES, joinKey, transitionCues } from '../game/script';
+import { FINALE_CUES, INTRO_CUES, INTRO_SHOTS, INTRO_TAIL, joinKey, transitionCues } from '../game/script';
 import type { Teaching } from '../game/teaching';
 import { CameraRig, lookQuat } from '../camera/rig';
 import type { Chart, RiderMark } from '../ui/chart';
-import { isReduced } from '../ui/motion';
+import { isReduced, withFullMotion } from '../ui/motion';
 import { lineSeconds } from '../ui/captions';
 import { Env } from './env';
 import { buildIslands, type IslandWorld } from './islands';
@@ -364,13 +364,19 @@ export class WorldStage implements Stage {
     for (const p of this.people.values()) if (p.root.visible) { p.setLight(L); p.update(dt, this.time); }
     this.sea.update(this.time, { sunDir: this.env.sunDir, skyColor: this.env.skyColor, fogColor: this.env.fogColor, day }, this.rig.active);
     this.updateLabels(dt);
-    if (!this.lost) this.renderer.render(this.scene, this.rig.active);
+    // a reduced-motion story still is drawn once and then held
+    if (this.still?.seq.done) this.still = null;
+    if (!this.lost && (!this.still || this.still.dirty)) {
+      this.renderer.render(this.scene, this.rig.active);
+      if (this.still) this.still.dirty = false;
+    }
   }
 
   resize(): void {
     const w = this.canvas.clientWidth || window.innerWidth, h = this.canvas.clientHeight || window.innerHeight;
     this.renderer.setSize(w, h, false);
     this.rig.setAspect(w / Math.max(1, h));
+    if (this.still) this.still.dirty = true;
   }
 
   riders(): RiderMark[] {
@@ -606,6 +612,14 @@ export class WorldStage implements Stage {
 
   // ------------------------------------------------------------------ intro S03-S05
   introSeq(): Seq {
+    if (!isReduced()) return this.introFilm().q;
+    // Reduced motion: five still pictures, one per beat, with the same words at the same times. The film is worked
+    // out at full motion so each still shows the shot as framed; only single frames of it are ever drawn.
+    const { q, tl } = withFullMotion(() => this.introFilm());
+    return this.storyStills(q, tl);
+  }
+
+  private introFilm(): { q: Seq; tl: Timeline } {
     // From the home screen the camera flies on into the story with no cut: remember where it was.
     const fromTitle = this.mode === 'title' && !!this.title;
     const fromPos = this.rig.pose.pos.clone();
@@ -637,19 +651,7 @@ export class WorldStage implements Stage {
     //   1 the plane flies over and the divers jump      2 they land, one waves, the water rises
     //   3 the lamp comes on, the rescuer steps forward   4 the rescuer fires a rope and slides to the first island
     //   5 the camera rises and the islands become the chart
-    const tl = new Timeline([
-      { to: 3.2, min: 2.8 },   // 1 flyover (blending in from the home screen)
-      { to: 3.4, min: 0.5 },   //   cabin: the team lines up
-      { to: 4.9, min: 1.5 },   //   door open, the first diver goes
-      { to: 6.6, min: 1.5 },   //   alongside the door as the others exit
-      { to: 7.9, min: 1.1 },   //   chase on the lead diver
-      { to: 9.6, min: 1.6 },   // 2 top view: five canopies over the islands
-      { to: 11.4, min: 1.8 },  //   one landing on the beach
-      { to: 12.8, min: 1.8 },  //   pull out: all five down, the water rises
-      { to: 15.5, min: 2.8 },  // 3 the lamp comes on, the rescuer steps forward
-      { to: 19.0, min: 3.6 },  // 4 fire, latch, slide to the first island
-      { to: 21.5, min: 2.4 },  // 5 rise over the atoll: the islands become the chart
-    ], INTRO_CUES, lineSeconds, 0.2);
+    const tl = new Timeline(INTRO_SHOTS, INTRO_CUES, lineSeconds, INTRO_TAIL);
     const radio = new Set(['spkPilot', 'spkBase']);
     for (const cut of [3.2, 4.9, 6.6, 7.9, 9.6, 12.8]) this.dip(q, tl.real(cut));
     tl.speak(q, (c) => this.stageEnv.say({ speaker: c.speaker, key: c.key }), (c) => { if (c.speaker && radio.has(c.speaker)) this.stageEnv.sfx('radioChirp'); });
@@ -925,7 +927,53 @@ export class WorldStage implements Stage {
     tl.span(q, 11.8, 12.7, (u) => { this.floodOverride = this.r.pickups.map(() => 0.12 * Math.sin(Math.PI * u)); });
     this.storyRescue(q, tl);
     void r;
-    return q;
+    return { q, tl };
+  }
+
+  /** While set, the 3D view is drawn once per still picture and then left untouched (reduced-motion story). */
+  private still: { seq: Seq; dirty: boolean } | null = null;
+
+  /**
+   * The reduced-motion story: at the start of each beat the film jumps (silently) to that beat's telling moment and
+   * one frame is drawn; nothing moves until the next beat. The five lines play at their usual times. Skipping runs
+   * the remaining beats in order, so the end state matches the full film.
+   */
+  private storyStills(film: Seq, tl: Timeline): Seq {
+    const out = new Seq('intro-stills');
+    // [story time where the beat starts, the telling moment shown for it]
+    const beats: [number, number][] = [
+      [0, 4.75],     // a diver jumps from the plane's open door
+      [7.9, 12.45],  // all five down on the islands, the water rising round the rocks
+      [12.8, 15.35], // the lamp is lit and the rescuer has stepped forward
+      [15.5, 18.0],  // the rescuer slides along the rope to the first island
+      [19.0, 21.5],  // high above the atoll: the islands as the chart
+    ];
+    const muted: StageEnv = { say: () => undefined, sfx: () => undefined, loop: () => undefined };
+    const jump = (to: number) => {
+      const env = this.stageEnv;
+      this.stageEnv = muted; // the film's sound effects and lines would all fire at once
+      try { withFullMotion(() => film.update(Math.max(0, to - film.t))); } finally { this.stageEnv = env; }
+      this.stageEnv.loop('engine', false);
+      this.stageEnv.loop('wind', false);
+      this.dipEl.style.opacity = '0';
+      // walks and pose blends run on the frame clock, not the film's: settle them so the picture shows the moment
+      for (const wk of this.walks.values()) wk.t = wk.dur;
+      for (const p of this.people.values()) if (p.root.visible) p.update(0.4, this.time);
+    };
+    out.at(0, () => { this.still = { seq: out, dirty: true }; });
+    for (const [start, shown] of beats) {
+      out.at(tl.real(start), () => {
+        jump(tl.real(shown));
+        if (this.still) this.still.dirty = true;
+      });
+    }
+    tl.speak(out, (c) => this.stageEnv.say({ speaker: c.speaker, key: c.key }));
+    out.at(tl.duration, () => {
+      jump(film.duration);
+      withFullMotion(() => film.skip());
+      this.still = null;
+    });
+    return out;
   }
 
   /** Story beats 3-5: the lamp, the first rope, and the rise into the chart view. */
@@ -1076,11 +1124,11 @@ export class WorldStage implements Stage {
   }
 
   // ------------------------------------------------------------------ S17/S18 transitions
-  transitionSeq(index: number, lessonKey: string | null, replay = false): Seq {
+  transitionSeq(index: number, replay = false): Seq {
     this.mode = 'mission';
     const q = new Seq('transition');
     // The flight over the next atoll while the pilot names it, then one diver landing while the lesson is given.
-    const tl = new Timeline([{ to: 1, min: 5 }, { to: 2, min: 3.6 }], transitionCues(index, lessonKey, replay), lineSeconds, 0.3);
+    const tl = new Timeline([{ to: 1, min: 5 }, { to: 2, min: 3.6 }], transitionCues(index, replay), lineSeconds, 0.3);
     tl.speak(q, (c) => this.stageEnv.say({ speaker: c.speaker, key: c.key }), () => this.stageEnv.sfx('radioChirp'));
     this.dip(q, tl.real(1));
     const divers = this.missionDivers();
@@ -1601,7 +1649,8 @@ export class WorldStage implements Stage {
     if (!pk) return q.at(0.5, () => undefined);
     const land = isl.sandLanding(pk.pickup as number);
     const post = ringWorld(this.r, pk.index);
-    const start = this.r.pickups.map((p) => Math.min(1, st.elapsedActive / (p.deadline as number)));
+    // the same water level the HUD shows: every island rises together on the one mission clock
+    const start = this.r.pickups.map(() => Math.min(1, st.elapsedActive / this.r.baseCutoff) * 0.85);
     q.at(0, () => {
       const mid = land.clone().lerp(post, 0.5);
       const out = outwardWorld(this.r, pk.index);

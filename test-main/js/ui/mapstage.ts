@@ -55,7 +55,7 @@ export class MapStage implements Stage {
 
   introSeq(): Seq {
     // the five story beats on the same story clock as the 3D film
-    const { q, tl } = this.spoken('map-intro', [{ to: 3.2, min: 3 }, { to: 12.8, min: 3 }, { to: 15.5, min: 2.6 }, { to: 19, min: 3 }, { to: 21.5, min: 2.2 }], INTRO_CUES);
+    const { q, tl } = this.spoken('map-intro', [{ to: 7.9, min: 4 }, { to: 11.4, min: 2 }, { to: 12.8, min: 2 }, { to: 15.5, min: 4 }, { to: 19, min: 5 }, { to: 21.5, min: 3 }], INTRO_CUES);
     tl.at(q, 0.2, () => this.env.sfx('radioChirp'));
     tl.at(q, 7.9, () => this.env.sfx('fabricSnap'));
     tl.at(q, 10.7, () => this.env.sfx('sandScuff'));
@@ -70,8 +70,8 @@ export class MapStage implements Stage {
     return new Seq('map-brief').at(3.6, () => undefined);
   }
 
-  transitionSeq(index: number, lessonKey: string | null, replay = false): Seq {
-    return this.spoken('map-transition', [{ to: 2, min: 2 }], transitionCues(index, lessonKey, replay)).q;
+  transitionSeq(index: number, replay = false): Seq {
+    return this.spoken('map-transition', [{ to: 2, min: 2 }], transitionCues(index, replay)).q;
   }
 
   finaleSeq(): Seq {

@@ -1,9 +1,6 @@
 {
   "palm-ridge": {
     "theme": "palm",
-    "surveyKey": "s08PalmCue",
-    "goalKey": "s09PalmGoal",
-    "transitionKey": null,
     "relations": [
       { "edge": 7, "labelKey": "relPalmEnds", "from": "e1", "minus": [] }
     ],
@@ -12,9 +9,6 @@
   },
   "kite-point": {
     "theme": "kite",
-    "surveyKey": "s08KiteCue",
-    "goalKey": "s09KiteGoal",
-    "transitionKey": "s17KiteLine",
     "relations": [
       { "edge": 5, "labelKey": "relKiteSide", "from": "e7", "minus": ["g0", "e2"] },
       { "edge": 6, "labelKey": "relKiteTop", "from": "e1", "minus": [] }
@@ -24,9 +18,6 @@
   },
   "twin-steps": {
     "theme": "twin",
-    "surveyKey": "s08TwinCue",
-    "goalKey": "s09TwinGoal",
-    "transitionKey": "s18TwinLine",
     "relations": [
       { "edge": 3, "labelKey": "relTwinHeight", "from": "e1", "minus": ["e5", "e7"] },
       { "edge": 4, "labelKey": "relTwinWidth", "from": "e8", "minus": ["e2", "e6"] }

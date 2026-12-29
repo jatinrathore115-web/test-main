@@ -3,7 +3,7 @@
 //   cd tools/vo && npm install          (once: kokoro-js; the model downloads once into node_modules)
 //   node tools/vo/build_vo.mjs          (only lines whose words or voice changed)
 //   node tools/vo/build_vo.mjs --all    (every line again)
-//   node tools/vo/build_vo.mjs voGo     (just these keys)
+//   node tools/vo/build_vo.mjs voStory1 (just these keys)
 //
 // For every line in tools/vo/cast.json it speaks the English text from locales/locales.json (or the cast's `say`
 // wording) in that speaker's voice, levels it, encodes AAC with macOS afconvert into assets/VO/en/<key>.m4a, and

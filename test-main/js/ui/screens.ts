@@ -137,6 +137,8 @@ export interface MissionCardOptions {
   divers: string[];
   /** A tap (or Enter) anywhere moves on. */
   onTap(): void;
+  /** The pause button, in its usual place at the top right. */
+  onPause?(): void;
 }
 
 /**
@@ -158,8 +160,15 @@ export class MissionCard {
       h('h1', { class: 'mcard__name-h', id: 'mcard-h', text: o.name }),
       h('p', { class: 'mcard__line', text: T(o.lineKey) }),
       faces,
-      h('span', { class: 'mcard__track', 'aria-hidden': 'true' }, this.bar));
+      // reduced motion: a still card that waits for a tap; otherwise a bar shows the card's few seconds running out
+      isReduced() ? h('p', { class: 'mcard__tap', 'data-testid': 'mission-card-tap', text: T('cardTap') }) : h('span', { class: 'mcard__track', 'aria-hidden': 'true' }, this.bar));
     this.el = h('section', { class: 'mcard', 'aria-labelledby': 'mcard-h', 'data-testid': 'mission-card', tabindex: -1, 'aria-label': T('cardTap') }, card);
+    if (o.onPause) {
+      const pause = h('button', { class: 'btn btn--round mcard__pause', type: 'button', 'aria-label': T('btnPause'), 'data-testid': 'card-pause' }, icon('pause'));
+      this.scope.on(pause, 'pointerdown', (e) => e.stopPropagation());
+      onAction(this.scope, pause, () => o.onPause?.());
+      this.el.appendChild(pause);
+    }
     parent.appendChild(this.el);
     this.scope.on(this.el, 'pointerdown', (e) => { e.preventDefault(); o.onTap(); });
     if (!isReduced()) {
@@ -357,6 +366,8 @@ export class SkipButton {
 const PRACTICE_ROPE = 0.095; // rope thickness in practice-chart units
 const PR_TOTAL = 12;
 const IDLE_BLINK_MS = 4500;
+/** Springy overshoot for things arriving (panel lines, keys, stamps). */
+const SPRING = 'back.out(1.6)';
 let practiceSeq = 0;
 
 type PStep = 'tap' | 'answer' | 'load' | 'fire' | 'ready' | 'done';
@@ -377,6 +388,8 @@ export class Practice {
   private guide!: SVGGElement;
   private rope!: SVGGElement;
   private ropeReveal!: SVGPolylineElement;
+  /** Base, diver 1, the relay, diver 2: in corner order. */
+  private cornerEls: SVGGElement[] = [];
   private tapped: number[] = [];
   /** +1: Base -> corner 1 -> ... (the order of the corners below); -1: the other way round. */
   private dir: 1 | -1 = 1;
@@ -399,7 +412,7 @@ export class Practice {
     this.side = h('div', { class: 'practice__copy', 'aria-live': 'polite' });
     const skip = h('button', { class: 'btn btn--ghost practice__skip', type: 'button', 'data-testid': 'skip-practice' }, T('btnSkipPractice'));
     onAction(this.scope, skip, () => this.done());
-    const legendItem = (glyph: SVGElement, key: string) => h('span', { class: 'legend__item' }, s('svg', { viewBox: '-14 -14 28 28', 'aria-hidden': 'true' }, glyph), h('span', { text: T(key) }));
+    const legendItem = (glyph: SVGElement, key: string) => h('span', { class: key === 'legendRelay' ? 'legend__item legend__item--relay' : 'legend__item' }, s('svg', { viewBox: '-14 -14 28 28', 'aria-hidden': 'true' }, glyph), h('span', { text: T(key) }));
     const legend = h('div', { class: 'legend practice__legend', 'aria-hidden': 'true' },
       legendItem(s('rect', { x: -12, y: -12, width: 24, height: 24, rx: 6, fill: '#FFBF47' }), 'legendBase'),
       legendItem(s('circle', { r: 11, fill: '#F7FBF7', stroke: '#09283A', 'stroke-width': 2 }), 'legendDiver'),
@@ -459,10 +472,10 @@ export class Practice {
     });
     // corners: Base, diver 1, relay, diver 2
     const diver = (x: number, y: number, n: number) => s('g', { class: 'pr-diver', transform: `translate(${x} ${y})` }, s('circle', { r: 0.2 }), s('text', { 'text-anchor': 'middle', 'dominant-baseline': 'central', text: String(n) }));
-    this.svg.appendChild(diver(4, 2, 1));
-    this.svg.appendChild(s('g', { class: 'pr-relay', transform: 'translate(4 0)' }, s('rect', { x: -0.15, y: -0.15, width: 0.3, height: 0.3, transform: 'rotate(45)' }), s('circle', { r: 0.05 })));
-    this.svg.appendChild(diver(0, 0, 2));
-    this.svg.appendChild(s('g', { class: 'pr-base', transform: 'translate(0 2)' }, s('g', { class: 'pr-base__flag' }, s('rect', { x: -0.24, y: -0.24, width: 0.48, height: 0.48, rx: 0.08, fill: '#FFBF47' }), s('path', { d: 'M-0.1 -0.14h0.04v0.28h-0.04z M-0.06 -0.14h0.18l-0.05 0.06 0.05 0.06h-0.18z', fill: '#09283A' }))));
+    const base = s('g', { class: 'pr-base', transform: 'translate(0 2)' }, s('g', { class: 'pr-base__flag' }, s('rect', { x: -0.24, y: -0.24, width: 0.48, height: 0.48, rx: 0.08, fill: '#FFBF47' }), s('path', { d: 'M-0.1 -0.14h0.04v0.28h-0.04z M-0.06 -0.14h0.18l-0.05 0.06 0.05 0.06h-0.18z', fill: '#09283A' })));
+    const relay = s('g', { class: 'pr-relay', transform: 'translate(4 0)' }, s('g', { class: 'pr-relay__in' }, s('rect', { x: -0.15, y: -0.15, width: 0.3, height: 0.3, transform: 'rotate(45)' }), s('circle', { r: 0.05 })));
+    this.cornerEls = [base, diver(4, 2, 1), relay, diver(0, 0, 2)];
+    this.svg.append(this.cornerEls[1], relay, this.cornerEls[3], base);
     // tap targets: the four sides and the inside line
     c.forEach((a, i) => {
       const b = c[(i + 1) % 4];
@@ -503,12 +516,13 @@ export class Practice {
       const nodes = build();
       this.side.append(...nodes);
       const els = nodes.filter((n): n is HTMLElement => n instanceof HTMLElement);
-      if (els.length && !isReduced()) this.track(gsap.fromTo(els, { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.35, ease: EASE.OUT, stagger: 0.07, clearProps: 'transform' }));
+      // a springy rise with a small overshoot, one line after another
+      if (els.length && !isReduced()) this.track(gsap.fromTo(els, { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: 0.45, ease: SPRING, stagger: 0.07, clearProps: 'transform' }));
       after?.();
     };
     if (!old.length || isReduced()) { put(); return; }
     gsap.killTweensOf(old);
-    this.track(gsap.to(old, { opacity: 0, y: -10, duration: 0.16, ease: EASE.IN, stagger: 0.03, onComplete: put }));
+    this.track(gsap.to(old, { opacity: 0, y: -12, duration: 0.18, ease: EASE.IN, stagger: 0.03, onComplete: put }));
   }
 
   private setNote(key: string | null, tone: 'warn' | 'good' = 'warn'): void {
@@ -627,31 +641,48 @@ export class Practice {
     const ok = h('button', { class: 'btn btn--primary practice__ok', type: 'button', 'data-testid': 'practice-check' }, T('btnDone'));
     onAction(this.stepScope, ok, () => this.check());
     this.swapSide(() => [h('p', { class: 'h2 practice__say', text: T('practiceHow') }), this.help as HTMLElement, this.entry as HTMLElement, keys,
-      h('div', { class: 'practice__row' }, erase, ok), this.note as HTMLElement], () => this.render());
+      h('div', { class: 'practice__row' }, erase, ok), this.note as HTMLElement], () => { this.render(); this.keysIn(keys); });
     this.say('practiceHow');
   }
 
-  private render(): void {
-    if (!this.entry) return;
-    clear(this.entry);
-    this.entry.append(h('span', { text: this.entered }), h('i', { class: 'entry__caret', 'aria-hidden': 'true' }), h('span', { class: 'entry__unit', text: T('units') }));
+  /** The keypad arrives key by key, each with a small spring, just behind the panel's own rise. */
+  private keysIn(keys: HTMLElement): void {
+    if (isReduced()) return;
+    const ks = [...keys.children, ...this.side.querySelectorAll('.practice__row > *')];
+    this.track(gsap.fromTo(ks, { opacity: 0, scale: 0.6, y: 10 }, { opacity: 1, scale: 1, y: 0, duration: 0.4, ease: 'back.out(2)', stagger: 0.025, delay: 0.15, clearProps: 'transform,opacity' }));
+  }
+
+  /** The number box: one span per digit, so the newest digit can pop in and the box can bump. */
+  private render(pop: 'add' | 'erase' | null = null): void {
+    const e = this.entry;
+    if (!e) return;
+    clear(e);
+    const digits = h('span', { class: 'entry__digits' }, ...[...this.entered].map((c) => h('span', { class: 'entry__d', text: c })));
+    e.append(digits, h('i', { class: 'entry__caret', 'aria-hidden': 'true' }), h('span', { class: 'entry__unit', text: T('units') }));
+    if (!pop || isReduced()) return;
+    if (pop === 'add' && digits.lastElementChild) {
+      gsap.fromTo(digits.lastElementChild, { opacity: 0, y: 14, scale: 0.4 }, { opacity: 1, y: 0, scale: 1, duration: 0.32, ease: 'back.out(3)' });
+      gsap.fromTo(e, { scale: 1.035 }, { scale: 1, duration: 0.3, ease: 'power2.out', overwrite: 'auto', clearProps: 'scale' });
+    } else if (pop === 'erase') {
+      gsap.fromTo(e, { x: -4 }, { x: 0, duration: 0.3, ease: 'back.out(3)', overwrite: 'auto', clearProps: 'x' });
+    }
   }
 
   private digit(d: number): void {
     if (this.step !== 'answer') return;
     this.sfx('key');
+    const before = this.entered;
     this.entered = (this.entered + d).replace(/^0+/, '').slice(0, 3);
     this.entry?.classList.remove('is-wrong');
-    this.render();
-    const b = this.side.querySelector(`[data-key="${d}"]`);
-    if (b && !isReduced()) gsap.fromTo(b, { scale: 0.9 }, { scale: 1, duration: 0.25, ease: 'back.out(3)' });
+    this.render(this.entered !== before ? 'add' : null);
   }
 
   private erase(): void {
     if (this.step !== 'answer') return;
     this.sfx('keyErase');
+    const had = this.entered.length > 0;
     this.entered = this.entered.slice(0, -1);
-    this.render();
+    this.render(had ? 'erase' : null);
   }
 
   private check(): void {
@@ -701,16 +732,35 @@ export class Practice {
     const end = pts[pts.length - 1];
     const tl = this.track(gsap.timeline({ onComplete: () => g.remove() }));
     tl.add(drawPath(line, { duration: this.dur(Math.min(1.1, 0.1 * Math.min(n, PR_TOTAL))), ease: 'none' }));
+    tl.add(() => { gsap.set(line, { clearProps: 'strokeDasharray,strokeDashoffset' }); }); // back to the dashed "what if" look
     if (n < PR_TOTAL) {
+      // the rope runs out: its loose end swings down off the route, then an X stamps where it stopped
+      const prev = pts[pts.length - 2] ?? end;
+      const ang = (Math.atan2(end[1] - prev[1], end[0] - prev[0]) * 180) / Math.PI;
+      const tail = s('g', { class: 'pr-ghost__tail', transform: `translate(${end[0]} ${end[1]}) rotate(${isReduced() ? 90 : ang})` }, s('line', { x1: 0, y1: 0, x2: 0.55, y2: 0 }));
       const dot = s('g', { class: 'pr-ghost__end', transform: `translate(${end[0]} ${end[1]})` }, s('circle', { r: 0.13 }), s('path', { d: 'M-0.06 -0.06l0.12 0.12M0.06 -0.06l-0.12 0.12' }));
-      tl.add(() => { g.appendChild(dot); if (!isReduced()) gsap.fromTo(dot, { scale: 0, svgOrigin: `${end[0]} ${end[1]}` }, { scale: 1, duration: 0.3, ease: 'back.out(3)' }); });
+      tl.add(() => {
+        g.append(tail, dot);
+        this.sfx('shortStop');
+        if (isReduced()) return;
+        const r = { a: ang };
+        this.track(gsap.to(r, { a: 90, duration: 1, ease: 'elastic.out(1, 0.35)', onUpdate: () => tail.setAttribute('transform', `translate(${end[0]} ${end[1]}) rotate(${r.a.toFixed(1)})`) }));
+        this.track(gsap.fromTo(dot, { scale: 0, rotation: -40, svgOrigin: `${end[0]} ${end[1]}` }, { scale: 1, rotation: 0, duration: 0.4, ease: 'back.out(3)', delay: 0.12 }));
+      });
     } else {
-      // a loose coil of spare rope hangs at Base
+      // a loose coil of spare rope drops at Base and sways; the extra pops up beside it
       const coil = s('path', { class: 'pr-ghost__coil', d: 'M0 2 c -0.5 0.15 -0.7 0.7 -0.3 0.9 c 0.4 0.2 0.6 -0.35 0.2 -0.5 c -0.35 -0.1 -0.55 0.3 -0.3 0.45' });
       const lab = s('text', { class: 'pr-ghost__lab', x: -0.8, y: 2.8, 'text-anchor': 'middle', text: `+${n - PR_TOTAL}` });
-      tl.add(() => { g.append(coil, lab); this.track(drawPath(coil, { duration: this.dur(0.4) })); });
+      tl.add(() => {
+        g.append(coil, lab);
+        this.sfx('slackSplash');
+        this.track(drawPath(coil, { duration: this.dur(0.4) }));
+        if (isReduced()) return;
+        this.track(gsap.fromTo(lab, { scale: 0, svgOrigin: '-0.8 2.7' }, { scale: 1, duration: 0.4, ease: 'back.out(3)', delay: 0.25 }));
+        this.track(gsap.fromTo(coil, { rotation: -7, svgOrigin: '0 2' }, { rotation: 7, duration: 0.45, ease: 'sine.inOut', yoyo: true, repeat: 3, delay: 0.3 }));
+      });
     }
-    tl.to(g, { opacity: 0, duration: this.dur(0.5) }, `+=${isReduced() ? 1.6 : 1.3}`);
+    tl.to(g, { opacity: 0, duration: this.dur(0.5) }, `+=${isReduced() ? 1.6 : 1.4}`);
   }
 
   private right(): void {
@@ -723,21 +773,82 @@ export class Practice {
     this.note?.replaceWith(eq);
     this.note = null;
     this.side.querySelectorAll<HTMLButtonElement>('.practice__keys .key, .practice__row button').forEach((b) => { b.disabled = true; });
+    this.stamp();
+    // each side's number lifts off the chart and arcs into its place in the sum, one after another, the way round
     const tl = this.track(gsap.timeline());
-    const step = this.dur(0.22);
+    const step = this.dur(0.28);
+    const FLY = this.dur(0.55);
     this.order().forEach((i, k) => {
       tl.add(() => {
         const lab = this.labels[i];
-        if (!isReduced()) gsap.fromTo(lab, { scale: 1.45, transformOrigin: '50% 50%' }, { scale: 1, duration: 0.4, ease: 'back.out(3)' });
-        if (k > 0) eq.append(h('span', { class: 'eq__op', text: ' + ' }));
+        const op = k > 0 ? h('span', { class: 'eq__op', text: ' + ' }) : null;
         const term = h('span', { class: 'eq__term', text: String(this.lens[i]) });
-        eq.append(term);
-        if (!isReduced()) gsap.fromTo(term, { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.3, ease: 'back.out(2.4)' });
-        this.sfx('key');
+        const parts = op ? [op, term] : [term];
+        eq.append(...parts);
+        if (isReduced()) { this.sfx('key'); return; }
+        parts.forEach((p) => { p.style.visibility = 'hidden'; });
+        gsap.fromTo(lab, { scale: 1.45, transformOrigin: '50% 50%' }, { scale: 1, duration: 0.4, ease: 'back.out(3)' });
+        this.sideFlash(i);
+        this.fly(lab, term, FLY, () => {
+          parts.forEach((p) => { p.style.visibility = ''; });
+          gsap.fromTo(term, { scale: 1.4 }, { scale: 1, duration: 0.35, ease: 'back.out(3)' });
+          if (op) gsap.fromTo(op, { opacity: 0 }, { opacity: 1, duration: 0.2 });
+          this.sfx('key');
+        });
       }, this.dur(0.15) + k * step);
     });
-    tl.add(() => { eq.append(h('span', { class: 'eq__op', text: ' = ' }), h('span', { class: 'eq__total', text: String(PR_TOTAL) })); }, this.dur(0.15) + 4 * step);
-    tl.add(() => this.showLoad(), this.dur(0.15) + 4 * step + this.dur(0.9));
+    const tTotal = this.dur(0.15) + 3 * step + FLY + this.dur(0.12);
+    tl.add(() => {
+      const total = h('span', { class: 'eq__total', text: String(PR_TOTAL) });
+      eq.append(h('span', { class: 'eq__op', text: ' = ' }), total);
+      this.sfx('pinLock');
+      if (!isReduced()) gsap.fromTo(total, { opacity: 0, scale: 0.4 }, { opacity: 1, scale: 1, duration: 0.45, ease: 'back.out(3)' });
+    }, tTotal);
+    tl.add(() => this.showLoad(), tTotal + this.dur(1));
+  }
+
+  /** A green tick stamps onto the number box with a ring bursting out of it. */
+  private stamp(): void {
+    const e = this.entry;
+    if (!e) return;
+    const tick = h('span', { class: 'entry__stamp', 'aria-hidden': 'true' }, s('svg', { viewBox: '0 0 24 24' }, s('path', { d: 'M5 12.5l4.5 4.5L19 7.5' })));
+    const ring = h('span', { class: 'entry__ring', 'aria-hidden': 'true' });
+    e.append(ring, tick);
+    if (isReduced()) { ring.remove(); return; }
+    this.track(gsap.fromTo(tick, { opacity: 0, scale: 2.2, rotation: -30 }, { opacity: 1, scale: 1, rotation: -8, duration: 0.42, ease: 'back.out(2.5)' }));
+    this.track(gsap.fromTo(ring, { opacity: 0.9, scale: 0.6 }, { opacity: 0, scale: 1.6, duration: 0.7, ease: 'power2.out', delay: 0.1, onComplete: () => ring.remove() }));
+  }
+
+  /** The side being counted glows for a moment. */
+  private sideFlash(i: number): void {
+    if (isReduced()) return;
+    const a = this.corners[i], b = this.corners[(i + 1) % 4];
+    const flash = s('line', { class: 'pr-side-flash', x1: a[0], y1: a[1], x2: b[0], y2: b[1], 'stroke-width': 0.3 });
+    this.svg.insertBefore(flash, this.guide);
+    this.track(gsap.fromTo(flash, { opacity: 0.85 }, { opacity: 0, duration: 0.55, ease: 'power2.out', onComplete: () => flash.remove() }));
+  }
+
+  /** A copy of a chart number arcs over to where it belongs in the panel (HTML coordinates of the practice layer). */
+  private fly(from: Element, to: HTMLElement, dur: number, done: () => void): void {
+    const host = this.el.getBoundingClientRect();
+    const a = from.getBoundingClientRect(), b = to.getBoundingClientRect();
+    if (!dur || !a.width || !b.width) { done(); return; }
+    const chip = h('span', { class: 'pr-fly num', 'aria-hidden': 'true', text: to.textContent ?? '' });
+    chip.style.fontSize = getComputedStyle(to).fontSize;
+    this.el.appendChild(chip);
+    const w = chip.offsetWidth, ht = chip.offsetHeight;
+    const x0 = a.left + a.width / 2 - host.left - w / 2, y0 = a.top + a.height / 2 - host.top - ht / 2;
+    const x1 = b.left + b.width / 2 - host.left - w / 2, y1 = b.top + b.height / 2 - host.top - ht / 2;
+    const s0 = Math.max(0.6, Math.min(1.6, a.height / Math.max(1, ht)));
+    const cx = (x0 + x1) / 2, cy = Math.min(y0, y1) - Math.max(36, Math.abs(x1 - x0) * 0.22);
+    const st = { t: 0 };
+    const place = () => {
+      const t = st.t, u = 1 - t;
+      const x = u * u * x0 + 2 * u * t * cx + t * t * x1, y = u * u * y0 + 2 * u * t * cy + t * t * y1;
+      chip.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) scale(${(s0 + (1 - s0) * t).toFixed(3)})`;
+    };
+    place();
+    this.track(gsap.to(st, { t: 1, duration: dur, ease: 'power2.inOut', onUpdate: place, onComplete: () => { chip.remove(); done(); }, onInterrupt: () => chip.remove() }));
   }
 
   // ---------------------------------------------------------------- step 3 + 4: load and fire
@@ -746,6 +857,7 @@ export class Practice {
     const spool = s('g', { class: 'pr-spool' }, s('circle', { r: 0.78, class: 'pr-spool__rim' }), ...wraps, s('circle', { r: 0.3, class: 'pr-spool__hub' }),
       s('path', { d: 'M0 -0.3v0.6M-0.3 0h0.6', class: 'pr-spool__spoke' }));
     const svg = s('svg', { viewBox: '-1.1 -1.1 4.6 2.2', class: 'pr-launcher', 'aria-hidden': 'true' },
+      s('circle', { cx: 3.5, cy: 0, r: 0.34, class: 'pr-launcher__flash', opacity: 0 }),
       s('rect', { x: 0.4, y: -0.42, width: 2.6, height: 0.84, rx: 0.2, class: 'pr-launcher__body' }),
       s('rect', { x: 2.9, y: -0.2, width: 0.5, height: 0.4, rx: 0.08, class: 'pr-launcher__muzzle' }),
       spool);
@@ -759,32 +871,54 @@ export class Practice {
     this.stepScope.dispose();
     const L = this.launcher();
     const load = h('button', { class: 'btn btn--primary btn--big btn--beckon', type: 'button', 'data-testid': 'practice-load' }, T('btnLoad'));
+    let calling: gsap.core.Timeline | null = null;
     onAction(this.stepScope, load, () => {
       if (this.step !== 'load') return;
       this.step = 'fire';
       load.disabled = true;
-      load.classList.remove('btn--beckon');
+      this.press(load, calling);
       this.sfx('spoolWind');
       // the rope winds onto the spool, turn by turn, as the count climbs to 12
       const D = this.dur(1.3);
       const tl = this.track(gsap.timeline({ onComplete: () => this.showFire(L) }));
       tl.to(L.spool, { rotation: 720, svgOrigin: '0 0', duration: D, ease: 'power2.inOut' }, 0);
-      L.wraps.forEach((w, k) => tl.to(w, { opacity: 1, duration: this.dur(0.2) }, this.dur(0.15 + k * 0.28)));
+      L.wraps.forEach((w, k) => tl.fromTo(w, { opacity: 0, scale: 0.7, transformOrigin: '50% 50%' }, { opacity: 1, scale: 1, duration: this.dur(0.3), ease: 'back.out(2)' }, this.dur(0.15 + k * 0.28)));
       tl.add(countTo(L.num, 0, PR_TOTAL, { duration: D }), 0);
-      tl.add(() => this.sfx('pinLock'), D);
+      tl.add(() => {
+        this.sfx('pinLock');
+        if (!isReduced()) gsap.fromTo(L.num, { scale: 1.35 }, { scale: 1, duration: 0.4, ease: 'back.out(3)' });
+      }, D);
     });
     this.swapSide(() => [h('p', { class: 'eq eq--small num', text: this.sumText(String(PR_TOTAL)) }), h('p', { class: 'h2 practice__say', text: T('practiceLoadNow') }), L.el, h('span', { class: 'side__grow' }), load],
-      () => requestAnimationFrame(() => load.focus({ preventScroll: true })));
+      () => { calling = this.callOut(load); requestAnimationFrame(() => load.focus({ preventScroll: true })); });
     this.say('practiceLoadNow');
+  }
+
+  /** A main button, once it has risen in, calls three times (gentle swells) and keeps a slow light sweep. */
+  private callOut(btn: HTMLElement, delay = 0.9): gsap.core.Timeline | null {
+    btn.classList.add('btn--shine');
+    if (isReduced()) return null;
+    const tl = this.track(gsap.timeline({ delay }));
+    tl.to(btn, { scale: 1.06, duration: 0.2, ease: 'sine.inOut', yoyo: true, repeat: 5 }).set(btn, { clearProps: 'scale' });
+    return tl;
+  }
+
+  /** The main button is pressed: it stops calling and gives a springy squash. */
+  private press(btn: HTMLElement, calling: gsap.core.Timeline | null): void {
+    calling?.kill();
+    btn.classList.remove('btn--beckon', 'btn--shine');
+    if (!isReduced()) gsap.fromTo(btn, { scale: 0.93 }, { scale: 1, duration: 0.4, ease: 'back.out(3)', clearProps: 'scale' });
   }
 
   private showFire(L: Launcher): void {
     const fire = h('button', { class: 'btn btn--primary btn--big btn--beckon', type: 'button', 'data-testid': 'practice-fire' }, T('btnFire'));
-    onAction(this.stepScope, fire, () => { if (this.step === 'fire') this.fire(L, fire); });
+    let calling: gsap.core.Timeline | null = null;
+    onAction(this.stepScope, fire, () => { if (this.step === 'fire') { this.press(fire, calling); this.fire(L, fire); } });
     const say = h('p', { class: 'h2 practice__say', text: T('practiceFireNow') });
     this.side.querySelector('.practice__say')?.replaceWith(say);
     this.side.querySelector('[data-testid="practice-load"]')?.replaceWith(fire);
-    if (!isReduced()) this.track(gsap.fromTo([say, fire], { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.3, ease: EASE.OUT, stagger: 0.06 }));
+    if (!isReduced()) this.track(gsap.fromTo([say, fire], { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.4, ease: SPRING, stagger: 0.07, clearProps: 'transform' }));
+    calling = this.callOut(fire, 0.6);
     requestAnimationFrame(() => fire.focus({ preventScroll: true }));
     this.say('practiceFireNow');
   }
@@ -793,8 +927,14 @@ export class Practice {
   private fire(L: Launcher, btn: HTMLButtonElement): void {
     this.step = 'ready';
     btn.disabled = true;
-    btn.classList.remove('btn--beckon');
     this.sfx('airRelease');
+    if (!isReduced()) {
+      // the launcher kicks back and the muzzle flashes
+      const body = L.el.querySelector('.pr-launcher');
+      const flash = L.el.querySelector('.pr-launcher__flash');
+      if (body) this.track(gsap.fromTo(body, { x: -9 }, { x: 0, duration: 0.6, ease: 'elastic.out(1, 0.45)', clearProps: 'x' }));
+      if (flash) this.track(gsap.fromTo(flash, { opacity: 1, scale: 0.3, svgOrigin: '3.5 0' }, { opacity: 0, scale: 1.7, duration: 0.4, ease: 'power2.out' }));
+    }
     const pts = this.along(PR_TOTAL);
     this.ropeReveal.setAttribute('points', pts.map((p) => p.join(',')).join(' '));
     this.rope.style.visibility = '';
@@ -816,11 +956,47 @@ export class Practice {
         comet.setAttribute('cy', e[1].toFixed(3));
       },
     }, 0);
-    // a tick as the rope passes each corner
+    // a tick as the rope passes each corner, and that corner answers: divers are safe, the relay turns, Base bounces
     let acc = 0;
-    this.order().forEach((i) => { acc += this.lens[i]; tl.add(() => this.sfx('reelTick'), (D * acc) / PR_TOTAL); });
+    this.order().forEach((i) => {
+      acc += this.lens[i];
+      const corner = this.dir === 1 ? (i + 1) % 4 : i;
+      tl.add(() => { this.sfx('reelTick'); this.reach(corner); }, (D * acc) / PR_TOTAL);
+    });
     L.wraps.forEach((w, k) => tl.to(w, { opacity: 0, duration: this.dur(0.2) }, (D * (k + 1)) / 5));
     tl.add(() => this.sfx('latchClick'), D);
+  }
+
+  /** The rope reaches a corner: a diver turns safe with a chime and a ring, the relay turns, Base bounces. */
+  private reach(corner: number): void {
+    const el = this.cornerEls[corner];
+    if (!el) return;
+    const [x, y] = this.corners[corner];
+    if (corner === 1 || corner === 3) { el.classList.add('is-safe'); this.sfx('joinNote'); }
+    if (isReduced()) return;
+    const ring = s('circle', { class: 'pr-ring', cx: x, cy: y, r: 0.22 });
+    this.svg.insertBefore(ring, this.cornerEls[1]);
+    this.track(gsap.fromTo(ring, { attr: { r: 0.22 }, opacity: 0.95 }, { attr: { r: 0.62 }, opacity: 0, duration: 0.65, ease: 'power2.out', onComplete: () => ring.remove() }));
+    if (corner === 1 || corner === 3) this.track(gsap.fromTo(el, { scale: 1.6 }, { scale: 1, duration: 0.5, ease: 'back.out(3)' }));
+    else if (corner === 2) this.track(gsap.to(el.querySelector('.pr-relay__in'), { rotation: '+=90', transformOrigin: '50% 50%', duration: 0.5, ease: 'back.out(2)' }));
+    else this.track(gsap.fromTo(el.querySelector('.pr-base__flag'), { y: -0.4 }, { y: 0, duration: 0.7, ease: 'bounce.out' }));
+  }
+
+  /** The loop is closed: a little burst of sparks flies out from the middle of the shape. */
+  private burst(): void {
+    if (isReduced()) return;
+    const g = s('g', { class: 'pr-burst', 'aria-hidden': 'true' });
+    this.svg.appendChild(g);
+    const tl = this.track(gsap.timeline({ onComplete: () => g.remove() }));
+    const N = 16;
+    for (let k = 0; k < N; k++) {
+      const a = (k / N) * Math.PI * 2 + (k % 2) * 0.2;
+      const r = 1.1 + (k % 3) * 0.35;
+      const dot = s('circle', { class: k % 3 === 0 ? 'is-mint' : 'is-amber', cx: 2, cy: 1, r: 0.05 + (k % 2) * 0.03 });
+      g.appendChild(dot);
+      tl.to(dot, { attr: { cx: 2 + Math.cos(a) * r * 1.5, cy: 1 + Math.sin(a) * r }, duration: 0.9, ease: 'power3.out' }, 0);
+      tl.to(dot, { opacity: 0, duration: 0.45, ease: 'power1.in' }, 0.45);
+    }
   }
 
   // ---------------------------------------------------------------- step 5: ready
@@ -832,9 +1008,15 @@ export class Practice {
     this.svg.insertBefore(glow, this.guide);
     this.track(gsap.to(glow, { opacity: 0, duration: this.dur(1), ease: 'power2.out', onComplete: () => glow.remove() }));
     this.sfx('resolution');
-    this.swapSide(() => [h('p', { class: 'h1 practice__ready', text: T('practiceReady') }), h('p', { class: 'body', text: T('practiceReadyBody') }),
+    this.burst();
+    const title = h('span', { class: 'practice__ready-word', text: T('practiceReady') });
+    this.swapSide(() => [h('p', { class: 'h1 practice__ready' }, title), h('p', { class: 'body', text: T('practiceReadyBody') }),
       h('p', { class: 'eq eq--small num', text: this.sumText(String(PR_TOTAL)) }), h('span', { class: 'side__grow' }), go],
-    () => requestAnimationFrame(() => go.focus({ preventScroll: true })));
+    () => {
+      if (!isReduced()) this.track(gsap.fromTo(title, { scale: 0.5, rotation: -4 }, { scale: 1, rotation: 0, duration: 0.6, ease: 'back.out(2.4)', transformOrigin: '0% 60%', delay: 0.05 }));
+      this.callOut(go, 1.1);
+      requestAnimationFrame(() => go.focus({ preventScroll: true }));
+    });
     this.say('practiceReady');
   }
 

@@ -104,7 +104,7 @@ export class Desk {
   private legend(): HTMLElement {
     // the rope sample is the same image-based rope the chart draws, so the key matches the route exactly
     const ropeSample = (el: SVGSVGElement) => { drawRope(el, el, [[-13, 0], [13, 0]], 6, false); return el; };
-    const item = (glyph: SVGElement, key: string) => h('span', { class: 'legend__item' }, glyph, h('span', { 'data-i18n': key, text: T(key) }));
+    const item = (glyph: SVGElement, key: string) => h('span', { class: key === 'legendRelay' ? 'legend__item legend__item--relay' : 'legend__item' }, glyph, h('span', { 'data-i18n': key, text: T(key) }));
     const svg = (...kids: SVGElement[]) => s('svg', { viewBox: '-14 -14 28 28', 'aria-hidden': 'true' }, ...kids);
     return h('div', { class: 'legend', 'aria-hidden': 'true' },
       item(svg(s('rect', { x: -12, y: -12, width: 24, height: 24, rx: 6, fill: '#FFBF47' }), s('path', { d: 'M-5 -8h2v16h-2z M-3 -8h9l-3 4 3 4h-9z', fill: '#09283A' })), 'legendBase'),

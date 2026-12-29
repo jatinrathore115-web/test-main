@@ -13,7 +13,8 @@ export interface MissionData {
   occupants: string[];
   hiddenEdges: number[];
   guides: [number, number][];
-  deadlinesSec: number[];
+  /** The one mission clock: seconds (counted from the first Fire) to bring everyone home. Tune by playtesting. */
+  missionSec: number;
 }
 
 export type PostKind = 'base' | 'diver' | 'relay';
@@ -27,8 +28,6 @@ export interface Post {
   name: string | null;
   /** 0..4 for divers in pickup order, null otherwise. */
   pickup: number | null;
-  /** Absolute active seconds by which this diver must be secured (null for Base and relays). */
-  deadline: number | null;
   /** Unit vector pointing away from the reef interior (bisector of the two outward edge normals). */
   outward: Vec2;
 }
@@ -72,8 +71,7 @@ export interface Route {
   remainders: number[];
   /** Diver posts in pickup order. */
   pickups: Post[];
-  /** Pickup deadlines followed by the Base cutoff (absolute active seconds). */
-  deadlines: number[];
+  /** The one mission deadline (active seconds from the first Fire): everyone home by then. */
   baseCutoff: number;
   bounds: { minX: number; minY: number; maxX: number; maxY: number };
   /** Centre used for world placement: world = (10*(x-cx), 0, -10*(y-cy)). */
@@ -120,12 +118,7 @@ export function buildRoute(m: MissionData): Route {
   if (new Set(names).size !== names.length) fail(id, 'occupant names must be unique');
   if (names.length !== 5) fail(id, `needs exactly five pickups, found ${names.length}`);
 
-  if (!Array.isArray(m.deadlinesSec) || m.deadlinesSec.length !== 6) fail(id, 'needs six deadlines (five pickups and Base)');
-  for (let i = 0; i < 6; i++) {
-    const d = m.deadlinesSec[i];
-    if (!Number.isFinite(d) || d <= 0) fail(id, 'deadlines must be positive');
-    if (i > 0 && !(d > m.deadlinesSec[i - 1])) fail(id, 'deadlines must strictly increase');
-  }
+  if (!Number.isFinite(m.missionSec) || m.missionSec <= 0) fail(id, 'missionSec must be a positive number of seconds');
 
   const area = signedArea(pts);
   const winding: 1 | -1 = area > 0 ? 1 : -1;
@@ -172,7 +165,7 @@ export function buildRoute(m: MissionData): Route {
     const outward = norm([inEdge.normal[0] + outEdge.normal[0], inEdge.normal[1] + outEdge.normal[1]]);
     const post: Post = {
       index: i, point: pts[i], kind, name: kind === 'diver' ? occ : null,
-      pickup: kind === 'diver' ? pickup : null, deadline: kind === 'diver' ? m.deadlinesSec[pickup] : null, outward,
+      pickup: kind === 'diver' ? pickup : null, outward,
     };
     if (kind === 'diver') pickup++;
     posts.push(post);
@@ -190,7 +183,7 @@ export function buildRoute(m: MissionData): Route {
   return {
     mission: m, id: m.id, name: m.name, posts, edges, guides, perimeter, remainders,
     pickups: posts.filter((p) => p.kind === 'diver'),
-    deadlines: m.deadlinesSec.slice(), baseCutoff: m.deadlinesSec[5], bounds, centre, winding,
+    baseCutoff: m.missionSec, bounds, centre, winding,
   };
 }
 

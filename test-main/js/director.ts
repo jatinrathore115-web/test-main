@@ -8,8 +8,8 @@ import type { Route } from './game/route';
 import type { Seq } from './game/sequence';
 import { secondsLeft, urgentFor } from './game/tide';
 import { totalStars } from './game/scoring';
-import { Captions, type Line } from './ui/captions';
-import { cardLineKey, failKey } from './game/script';
+import { Captions, lineSeconds, type Line } from './ui/captions';
+import { cardLineKey, cardVoiceKey, failKey } from './game/script';
 import { Desk, postLabel, targetLabel } from './ui/desk';
 import { h, Scope } from './ui/dom';
 import { Hud } from './ui/hud';
@@ -49,6 +49,8 @@ export class Director {
   private practice: Practice | null = null;
   private card: MissionCard | null = null;
   private voiceClip: HTMLAudioElement | null = null;
+  /** A practice line waiting for the current clip to end. */
+  private voiceNext: string | null = null;
   private recap: Recap | null = null;
   private world: Stage | null;
   private map: Stage;
@@ -344,12 +346,17 @@ export class Director {
         this.audio.setMusic('play');
         const lineKey = cardLineKey(s.missionIndex, this.ctrl.routes.length);
         const go = () => { if (this.ctrl.state.token === tok && this.ctrl.state.phase === 'brief' && !this.ctrl.state.paused) { this.seq?.skip(); disp({ type: 'BRIEF_DONE', token: tok }); } };
-        this.card = new MissionCard(this.o.ui, { index: s.missionIndex, name: r.name, lineKey, divers: r.pickups.map((p) => p.name as string), onTap: go });
+        this.card = new MissionCard(this.o.ui, { index: s.missionIndex, name: r.name, lineKey, divers: r.pickups.map((p) => p.name as string), onTap: go, onPause: () => this.pause() });
         this.announce(T('cardA11y', { mission: T('missionNo', { n: s.missionIndex + 1 }), line: T(lineKey) }));
-        this.voice(lineKey);
+        const voKey = cardVoiceKey(this.ctrl.teaching[s.missionIndex].theme);
+        this.voice(voKey);
         this.run(this.stage.briefSeq(), 'brief', () => undefined);
         // Count only unpaused, visible time: an event sent while paused would be dropped and leave the card stuck.
-        const hold = (isReduced() ? CARD_SECONDS + 0.6 : CARD_SECONDS) * 1000;
+        // 3.6 s, or long enough for the spoken line to finish (never past 4.5 s). Under reduced motion the card is a
+        // still picture that waits for the child's tap (or Enter).
+        if (isReduced()) break;
+        const spoken = this.ctrl.state.settings.sound && I18n.voice(voKey) ? lineSeconds(voKey) + 0.35 : 0;
+        const hold = Math.min(4.5, Math.max(CARD_SECONDS, spoken)) * 1000;
         let waited = 0;
         let last = performance.now();
         const tick = () => {
@@ -366,7 +373,7 @@ export class Director {
       }
       case 'practice': {
         this.desk.hide();
-        this.practice = new Practice(this.o.ui, () => disp({ type: 'PRACTICE_DONE' }), (n) => this.audio.play(n), (key) => this.voice(key));
+        this.practice = new Practice(this.o.ui, () => disp({ type: 'PRACTICE_DONE' }), (n) => this.audio.play(n), (key) => this.voice(key, true));
         break;
       }
       case 'plan': {
@@ -451,9 +458,9 @@ export class Director {
         this.run(stage.shotFailSeq(s, shot), 'shotFail', () => {
           this.showDesk('fail', this.ctrl.state);
           this.desk.chart.showFail(shot);
-          // the check-style hint shown on the card
+          // the check-style hint: its words are on the card, so it is spoken with no caption box repeating them
           const d = this.ctrl.state.failure?.diagnosis;
-          if (d) this.say({ speaker: 'spkBase', key: d.hintKey });
+          if (d) this.voice(d.hintKey);
         }, stage);
         break;
       }
@@ -479,7 +486,7 @@ export class Director {
         if (f?.diagnosis) {
           if (f.diagnosis.highlightEdges.length) chart.highlight(f.diagnosis.highlightEdges);
           if (f.level === 2 || f.diagnosis.showLoop) chart.trace();
-          if (f.level === 2) this.say({ speaker: 'spkBase', key: 'traceNote' }, true);
+          if (f.level === 2) this.voice('traceNote'); // on the card too: voice only
         }
         if (f && (f.kind === 'tideIsland' || f.kind === 'tideBase')) {
           chart.setProgress({ revealed: [], done: 0, safe: [], flooded: f.name ? [f.name] : [], next: null });
@@ -503,7 +510,7 @@ export class Director {
         this.desk.hide();
         this.lost = [];
         this.stage.resetAttempt(s);
-        this.run(this.stage.transitionSeq(s.missionIndex, this.ctrl.teach.transitionKey ?? null, s.mode === 'replay'), 'transition', (t) => disp({ type: 'TRANSITION_DONE', token: t }));
+        this.run(this.stage.transitionSeq(s.missionIndex, s.mode === 'replay'), 'transition', (t) => disp({ type: 'TRANSITION_DONE', token: t }));
         break;
       }
       case 'finale': {
@@ -600,7 +607,16 @@ export class Director {
    * A line whose words are already on screen (the mission card, the practice instruction, the planning question):
    * its recorded voice plays when there is one, with no caption box repeating the text.
    */
-  private voice(key: string): void {
+  private voice(key: string, afterCurrent = false): void {
+    // Practice lines wait for the one still being spoken instead of cutting it off (only the newest one waits).
+    const cur = this.voiceClip;
+    if (afterCurrent && cur && !cur.paused && !cur.ended) {
+      this.voiceNext = key;
+      cur.addEventListener('ended', () => {
+        if (this.voiceClip === cur && this.voiceNext === key) { this.voiceNext = null; this.voice(key); }
+      }, { once: true });
+      return;
+    }
     this.stopVoice();
     if (this.muteSay || !this.ctrl.state.settings.sound || !I18n.voice(key)) return;
     const a = I18n.say(key);
@@ -610,6 +626,7 @@ export class Director {
   }
 
   private stopVoice(): void {
+    this.voiceNext = null;
     if (!this.voiceClip) return;
     try { this.voiceClip.pause(); } catch { /* already stopped */ }
     this.voiceClip = null;

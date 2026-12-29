@@ -364,7 +364,10 @@ button { font: inherit; color: inherit; }
   .side .card { gap: 8px; }
   .key { min-height: 48px; }
   .entry { height: 56px; }
-  .legend { display: none; }
+  /* one key only, so the chart keeps its size: the relay diamond is the symbol nothing else on screen explains */
+  .legend { font-size: 12px; padding-top: 4px; justify-content: center; }
+  .legend svg { width: 20px; height: 20px; }
+  .legend__item:not(.legend__item--relay) { display: none; }
   .hud__center { top: calc(var(--pad) * 2 + 56px + var(--safe-t)); }
   .hud__target { top: calc(var(--pad) * 3 + 112px + var(--safe-t)); }
   .recap__cards { grid-template-columns: 1fr; }
@@ -376,7 +379,11 @@ button { font: inherit; color: inherit; }
 @media (orientation: landscape) and (max-height: 520px) {
   :root { --top-h: 50px; --side-w: clamp(250px, 36vw, 330px); --tap: 44px; }
   .badge { min-width: 40px; height: 40px; font-size: 22px; }
-  .chart-slot__sub, .legend { display: none; }
+  .chart-slot__sub { display: none; }
+  /* room for one key only: the relay diamond is the symbol nothing else on screen explains */
+  .legend { font-size: 12px; padding-top: 2px; }
+  .legend svg { width: 18px; height: 18px; }
+  .legend__item:not(.legend__item--relay) { display: none; }
   .side .card { gap: 6px; padding: 10px; }
   .keys { gap: 6px; }
   .key { min-height: 44px; font-size: 20px; }
@@ -520,9 +527,13 @@ button { font: inherit; color: inherit; }
 .mcard__name { font-size: var(--fs-0); font-weight: 700; color: var(--muted); }
 .mcard__track { display: block; width: 100%; height: 4px; margin-top: 10px; border-radius: 4px; background: rgba(247, 251, 247, 0.12); overflow: hidden; }
 .mcard__bar { display: block; height: 100%; background: var(--amber); transform-origin: 0 50%; transform: scaleX(0); }
+.mcard__tap { display: inline-block; margin: 12px 0 0; padding: 6px 16px; border-radius: 99px; border: 2px solid rgba(247, 251, 247, 0.35); color: var(--white); font-weight: 700; font-size: var(--fs-0); }
+.mcard__pause { position: absolute; right: calc(var(--pad) + var(--safe-r)); top: calc(var(--pad) + var(--safe-t)); }
 /* upright phones: the card's words sit at the top, the islands stay in view below */
 @media (orientation: portrait) {
-  .mcard { place-items: start center; padding-top: calc(var(--pad) * 2 + var(--safe-t)); }
+  /* the card starts below the pause button, and all five faces fit on one row */
+  .mcard { place-items: start center; padding-top: calc(var(--pad) * 2 + var(--tap) + 14px + var(--safe-t)); }
+  .mcard__diver .face { width: 52px !important; height: 52px !important; }
 }
 @media (orientation: landscape) and (max-height: 520px) {
   .mcard__card { padding: 12px 18px; gap: 4px; }
@@ -615,12 +626,45 @@ button { font: inherit; color: inherit; }
 .pr-spool__spoke { stroke: #09283a; stroke-width: 0.06; }
 .pr-wrap { fill: none; stroke: #e8b923; stroke-width: 0.07; }
 .pr-load__count { margin: 0; font-weight: 700; color: var(--muted); }
-.pr-load__num { font-size: var(--fs-num); color: var(--amber); }
+.pr-load__num { font-size: var(--fs-num); color: var(--amber); display: inline-block; }
+/* ---- practice motion: springy arrivals, tactile keys, stamps (all neutralised by the reduced-motion rules) ---- */
+.practice__pips i.on { animation: pip-pop 0.42s cubic-bezier(0.3, 1.6, 0.5, 1); }
+@keyframes pip-pop { 0% { transform: scale(0.4, 1.8); } 100% { transform: none; } }
+.practice .entry { position: relative; }
+.entry__digits { display: inline-flex; }
+.entry__d { display: inline-block; }
+.practice .entry.is-right .entry__caret { display: none; }
+.entry__stamp { position: absolute; left: 12px; top: 50%; width: 34px; height: 34px; margin-top: -17px; border-radius: 50%; background: var(--mint); box-shadow: 0 3px 0 #3fae9c; display: grid; place-items: center; }
+.entry__stamp svg { width: 22px; height: 22px; fill: none; stroke: var(--ink); stroke-width: 3.2; stroke-linecap: round; stroke-linejoin: round; }
+.entry__ring { position: absolute; inset: -3px; border-radius: 16px; border: 3px solid var(--mint); pointer-events: none; }
+.pr-fly { position: absolute; left: 0; top: 0; z-index: 6; pointer-events: none; font-weight: 700; line-height: 1; color: var(--amber); transform-origin: 50% 50%; text-shadow: 0 2px 12px rgba(255, 191, 71, 0.5); will-change: transform; }
+/* keypad keys have a lip and press down, like the main button */
+.practice .key { box-shadow: 0 4px 0 rgba(4, 18, 27, 0.55); }
+.practice .key:active, .practice .key.is-pressed { transform: translateY(3px); box-shadow: 0 1px 0 rgba(4, 18, 27, 0.55); }
+.practice .key[disabled] { box-shadow: none; transform: none; }
+/* the step's main button keeps a slow light sweep until pressed */
+.btn--shine { background-image: linear-gradient(105deg, transparent 38%, rgba(255, 255, 255, 0.55) 50%, transparent 62%); background-size: 260% 100%; background-repeat: no-repeat;
+  background-position: 160% 0; animation: btn-shine 3.6s ease-in-out 1.2s infinite; }
+@keyframes btn-shine { 0% { background-position: 160% 0; } 45%, 100% { background-position: -60% 0; } }
+.practice .btn--big .arrow { animation: arrow-nudge 1.3s ease-in-out infinite; }
+@keyframes arrow-nudge { 0%, 100% { transform: none; } 50% { transform: translateX(5px); } }
+.pr-diver circle { transition: fill 0.25s ease-out, stroke 0.25s ease-out; }
+.pr-diver.is-safe circle { fill: var(--mint); stroke: #f7fbf7; }
+.pr-ring { fill: none; stroke: #ffe3a8; stroke-width: 0.06; }
+.pr-side-flash { stroke: #fff4d6; stroke-linecap: round; pointer-events: none; }
+.pr-ghost__tail line { stroke: #ff755e; stroke-width: 0.09; stroke-linecap: round; }
+.pr-launcher { overflow: visible; }
+.pr-launcher__flash { fill: #ffe3a8; }
+.pr-burst .is-amber { fill: #ffbf47; }
+.pr-burst .is-mint { fill: #72e1cf; }
+.practice__ready-word { display: inline-block; vertical-align: top; }
 @media (orientation: landscape) and (max-height: 520px) {
   .practice { padding-top: calc(var(--pad) * 0.6 + var(--safe-t)); padding-bottom: calc(var(--pad) * 0.6 + var(--safe-b)); }
   .practice__chart { padding: 8px 10px 6px; }
   .practice__chart .kicker { margin-bottom: 0; }
-  .practice__legend { display: none; }
+  .practice__legend { padding-top: 2px; }
+  .practice__card { height: 100%; }
+  .practice__chart svg { min-height: 0; height: 0; flex: 1 1 0px; }
   .practice__side { padding: 10px 12px; gap: 6px; }
   .practice__copy { gap: 6px; }
   .practice .key { min-height: 38px; font-size: 18px; }

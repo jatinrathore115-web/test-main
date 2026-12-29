@@ -13,9 +13,6 @@ export interface Relation {
 
 export interface Teaching {
   theme: 'palm' | 'kite' | 'twin';
-  surveyKey: string;
-  goalKey: string;
-  transitionKey: string | null;
   relations: Relation[];
   diagnosis: Record<string, string>;
   ladderTitleKey: string;

@@ -48,7 +48,11 @@ function chooseMapOrRetry(reason: string): Promise<'map' | '3d'> {
 
 async function boot(): Promise<void> {
   await step(0.08, 'loadCore');
-  const routes: Route[] = (missionsData as unknown as MissionData[]).map(buildRoute);
+  // The mission clock lives in missions.json (missionSec). For playtests, ?clock=<seconds> sets it for every mission
+  // without a rebuild (any value from 30 to 900).
+  const clock = Number(params.get('clock'));
+  const clockOverride = Number.isFinite(clock) && clock >= 30 && clock <= 900 ? clock : null;
+  const routes: Route[] = (missionsData as unknown as MissionData[]).map((m) => buildRoute(clockOverride ? { ...m, missionSec: clockOverride } : m));
   const teaching = routes.map((r) => teachingFor(r.id));
   let offset = 0;
   const now = testMode ? () => performance.now() + offset : undefined;
