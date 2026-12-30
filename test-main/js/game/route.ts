@@ -1,6 +1,6 @@
-// The route model: every length, label, total, remainder and deadline is derived from js/data/missions.json.
+// The route model: every length, label, total and remainder is derived from js/data/missions.json.
 // Vertex 0 is Base. Edge numbers are one-based in traversal order: edge 1 joins vertex 0 to vertex 1 and edge N
-// closes the polygon back to Base. Gameplay numbers are always in rope units; 1 rope unit = 10 world metres.
+// closes the polygon back to Base. Gameplay lengths are in km (the script's unit); 1 km on the chart = 10 world metres in the 3D scene.
 
 import {
   type Vec2, dist, distToPolygonBoundary, isSimplePolygon, lerp2, norm, pointInPolygon, signedArea, sub,
@@ -13,8 +13,6 @@ export interface MissionData {
   occupants: string[];
   hiddenEdges: number[];
   guides: [number, number][];
-  /** The one mission clock: seconds (counted from the first Fire) to bring everyone home. Tune by playtesting. */
-  missionSec: number;
 }
 
 export type PostKind = 'base' | 'diver' | 'relay';
@@ -71,8 +69,6 @@ export interface Route {
   remainders: number[];
   /** Diver posts in pickup order. */
   pickups: Post[];
-  /** The one mission deadline (active seconds from the first Fire): everyone home by then. */
-  baseCutoff: number;
   bounds: { minX: number; minY: number; maxX: number; maxY: number };
   /** Centre used for world placement: world = (10*(x-cx), 0, -10*(y-cy)). */
   centre: Vec2;
@@ -118,7 +114,6 @@ export function buildRoute(m: MissionData): Route {
   if (new Set(names).size !== names.length) fail(id, 'occupant names must be unique');
   if (names.length !== 5) fail(id, `needs exactly five pickups, found ${names.length}`);
 
-  if (!Number.isFinite(m.missionSec) || m.missionSec <= 0) fail(id, 'missionSec must be a positive number of seconds');
 
   const area = signedArea(pts);
   const winding: 1 | -1 = area > 0 ? 1 : -1;
@@ -183,7 +178,7 @@ export function buildRoute(m: MissionData): Route {
   return {
     mission: m, id: m.id, name: m.name, posts, edges, guides, perimeter, remainders,
     pickups: posts.filter((p) => p.kind === 'diver'),
-    baseCutoff: m.missionSec, bounds, centre, winding,
+    bounds, centre, winding,
   };
 }
 

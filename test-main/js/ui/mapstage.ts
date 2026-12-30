@@ -1,13 +1,13 @@
 // The map view stage: the whole rescue played on the chart (low-power fallback, failed WebGL, and the legs under
 // reduced motion). People slide on the actual line as harness markers, with the same choreography as the 3D view.
 
-import type { Failure, GameState } from '../game/controller';
+import type { GameState } from '../game/controller';
 import { planRide, riderDistance, type RidePlan } from '../game/choreo';
 import { flightSeconds, type ShotPlan } from '../game/rope';
 import { METRES_PER_UNIT, type Route } from '../game/route';
 import { Seq } from '../game/sequence';
 import { Timeline, type Cue, type Shot } from '../game/beats';
-import { FINALE_CUES, INTRO_CUES, joinKey, transitionCues } from '../game/script';
+import { FINALE_CUES, FLARE_AT, INTRO_CUES, meetCues, rescuedKey, transitionCues } from '../game/script';
 import { lineSeconds } from './captions';
 import type { Teaching } from '../game/teaching';
 import type { Stage, StageEnv, Still, TideView } from '../world/stage';
@@ -17,10 +17,10 @@ import { lerp2 } from '../game/geometry';
 import { h } from './dom';
 import { fadeIn } from './motion';
 
-const STILLS: Still[] = ['home', 'beat1', 'beat2', 'beat3', 'beat4', 'beat5'];
+const STILLS: Still[] = ['home', 'shot1', 'shot2', 'shot3', 'shot4', 'shot5', 'shot6', 'shot7', 'boat', 'finale'];
 const stillSrc = (name: Still) => `assets/images/story/${name}.jpg`;
-/** Story clock times where each beat's picture comes in (the same beats as the 3D film and its reduced stills). */
-const STORY_STILLS: [number, Still][] = [[0, 'beat1'], [7.9, 'beat2'], [12.8, 'beat3'], [15.5, 'beat4'], [19.0, 'beat5']];
+/** Story clock times where each shot's picture comes in (the same seven shots as the 3D film). */
+const STORY_STILLS: [number, Still][] = [[0, 'shot1'], [3.2, 'shot2'], [7.9, 'shot3'], [9.6, 'shot4'], [11.4, 'shot5'], [12.8, 'shot6'], [14.0, 'shot7']];
 
 export class MapStage implements Stage {
   readonly kind = 'map' as const;
@@ -91,26 +91,37 @@ export class MapStage implements Stage {
   private spoken(name: string, shots: Shot[], cues: Cue[]): { q: Seq; tl: Timeline } {
     const q = new Seq(name);
     const tl = new Timeline(shots, cues, lineSeconds, 0.3);
-    tl.speak(q, (c) => this.env.say({ speaker: c.speaker, key: c.key }));
+    tl.speak(q, (c) => this.env.say({ speaker: c.speaker, key: c.key, who: c.who }), (c) => { if (c.speaker === 'spkPilot') this.env.sfx('radioChirp'); });
     return { q, tl };
   }
 
   introSeq(): Seq {
-    // the five story beats on the same story clock as the 3D film
-    const { q, tl } = this.spoken('map-intro', [{ to: 7.9, min: 4 }, { to: 11.4, min: 2 }, { to: 12.8, min: 2 }, { to: 15.5, min: 4 }, { to: 19, min: 5 }, { to: 21.5, min: 3 }], INTRO_CUES);
-    tl.at(q, 0.2, () => this.env.sfx('radioChirp'));
+    // the seven story shots on the same story clock as the 3D film, each with its own picture
+    const shots: Shot[] = [{ to: 3.2, min: 3 }, { to: 7.9, min: 3.2 }, { to: 9.6, min: 3 }, { to: 11.4, min: 2.6 },
+      ...FLARE_AT.map((_t, k) => ({ to: FLARE_AT[k + 1] ?? 12.8, min: 1.0 })), { to: 14.0, min: 2.6 }, { to: 15.5, min: 3.4 }, { to: 17, min: 1 }];
+    const { q, tl } = this.spoken('map-intro', shots, INTRO_CUES);
+    tl.at(q, 3.4, () => this.env.sfx('doorOpen'));
     tl.at(q, 7.9, () => this.env.sfx('fabricSnap'));
-    tl.at(q, 10.7, () => this.env.sfx('sandScuff'));
-    tl.at(q, 13.0, () => this.env.sfx('beacon'));
-    tl.at(q, 16.0, () => this.env.sfx('airRelease'));
-    tl.at(q, 16.8, () => this.env.sfx('latchClick'));
+    tl.at(q, 8.0, () => this.env.sfx('whoosh'));
+    tl.at(q, 11.05, () => this.env.sfx('sandScuff'));
+    tl.at(q, 12.8, () => this.env.sfx('beacon'));
+    tl.at(q, 14.45, () => this.env.sfx('latchClick'));
     for (const [at, name] of STORY_STILLS) tl.at(q, at, () => this.backdrop(name));
     return q;
   }
 
+  /** Meet the team on the map: each diver's island lights in turn as they call "Help!", then the clue follows. */
   briefSeq(): Seq {
-    // the mission card holds the screen; nothing is spoken under it
-    return new Seq('map-brief').at(3.6, () => undefined);
+    const r = this.route as Route;
+    const divers = r.pickups.map((p) => p.name as string);
+    const shots = [...divers.map((_, k) => ({ to: k + 1, min: 1.3 })), { to: divers.length + 1, min: 0.6 }];
+    const { q, tl } = this.spoken('map-brief', shots, meetCues(divers, (k) => k + 0.05));
+    divers.forEach((_, k) => tl.at(q, k, () => {
+      this.env.sfx('pop', { gain: 0.4, rate: 1 + k * 0.08 });
+      this.desk.chart.setProgress({ revealed: [], done: 0, safe: divers.slice(0, k + 1), flooded: [], next: r.pickups[k].index });
+    }));
+    tl.at(q, divers.length + 1, () => this.desk.chart.setProgress({ revealed: [], done: 0, safe: [], flooded: [], next: null }));
+    return q;
   }
 
   transitionSeq(index: number, replay = false): Seq {
@@ -119,6 +130,9 @@ export class MapStage implements Stage {
 
   finaleSeq(): Seq {
     const { q, tl } = this.spoken('map-finale', [{ to: 4, min: 4 }], FINALE_CUES);
+    tl.at(q, 0, () => this.backdrop('finale'));
+    tl.at(q, 0.3, () => this.env.sfx('cheer'));
+    q.onEnd(() => this.backdrop(null));
     tl.at(q, 0.2, () => this.env.sfx('beacon', { rate: 1 }));
     tl.at(q, 0.7, () => this.env.sfx('beacon', { rate: 1.26 }));
     tl.at(q, 1.2, () => this.env.sfx('beacon', { rate: 1.5 }));
@@ -190,18 +204,28 @@ export class MapStage implements Stage {
       q.at(slot.clip, () => this.env.sfx('harnessClick'));
       q.at(slot.arrive, () => this.env.sfx('boot'));
     });
-    if (joiner && plan.joinAt !== null) q.at(plan.joinAt, () => this.env.say({ speaker: null, who: joiner, key: joinKey(joiner) }));
+    if (joiner && plan.joinAt !== null) q.at(plan.joinAt, () => this.env.say({ speaker: 'spkSagar', key: rescuedKey(joiner) }));
     q.at(plan.total, () => { update(plan.total); for (const id of riders) this.at.set(id, e.to); });
     return q;
   }
 
+  /** The fall on the map: the rope's mistake stays drawn, then whoosh (or zip and slide whistle) and a splash. */
   shotFailSeq(_st: Readonly<GameState>, shot: ShotPlan): Seq {
     this.desk.chart.showFail(shot);
-    return new Seq('map-fail').at(0.7, () => undefined);
+    const q = new Seq('map-fail');
+    if (shot.outcome === 'slack') { q.at(0.5, () => this.env.sfx('zip')); q.at(1.0, () => this.env.sfx('slideWhistle')); q.at(1.9, () => this.env.sfx('splash')); q.at(2.6, () => undefined); }
+    else { q.at(0.5, () => this.env.sfx('whoosh')); q.at(1.1, () => this.env.sfx('splash')); q.at(1.9, () => undefined); }
+    return q;
   }
 
-  tideFailSeq(_st: Readonly<GameState>, _failure: Failure): Seq {
-    return new Seq('map-tide').at(1.6, () => undefined);
+  /** The boat scene as a designed picture: the horn, "Phew! Thank you! Let's fix that rope.", the trip to Base. */
+  boatSeq(_st: Readonly<GameState>, _shot: ShotPlan): Seq {
+    const q = new Seq('map-boat');
+    q.at(0, () => { this.backdrop('boat'); this.env.loop('boat', true, { gain: 0.6 }); });
+    q.at(0.25, () => this.env.sfx('boatHorn'));
+    q.at(1.45, () => this.env.say({ speaker: 'spkSagar', key: 'phew' }));
+    q.at(4.0, () => { this.env.loop('boat', false); this.backdrop(null); });
+    return q;
   }
 
   successSeq(_st: Readonly<GameState>): Seq {
@@ -214,10 +238,6 @@ export class MapStage implements Stage {
     this.marks = [];
     this.at.clear();
     this.desk.chart.setLive(null);
-  }
-
-  restoreProgress(st: Readonly<GameState>): void {
-    this.placeAll(st);
   }
 
   dispose(): void {

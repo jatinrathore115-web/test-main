@@ -105,6 +105,9 @@ export class Env {
   private birdMat: THREE.MeshStandardMaterial;
   private birdGeo: THREE.BufferGeometry;
   private readonly cloudRange = 1600;
+  /** 0..1 storm dimming: grey clouds over the sun (the story's gust, the Kite Point shower). */
+  private gloom = 0;
+  private readonly slate = new THREE.Color('#5d6b78');
 
   constructor(private scene: THREE.Scene, private tier: 'high' | 'low') {
     this.sun = new THREE.DirectionalLight(0xffffff, 3);
@@ -203,7 +206,25 @@ export class Env {
     (U.uHorizon.value as THREE.Color).copy(this._sky);
     (U.uSunDir.value as THREE.Vector3).copy(this._sunDir);
     (U.uSunColor.value as THREE.Color).copy(this.sun.color);
+    if (this.gloom > 0) {
+      const k = this.gloom;
+      this.sun.intensity *= 1 - 0.62 * k;
+      this.hemi.intensity *= 1 - 0.2 * k;
+      this._zenith.lerp(this.slate, 0.7 * k);
+      this._sky.lerp(this.slate, 0.55 * k);
+      this._fog.lerp(this.slate, 0.6 * k);
+      this.fog.color.copy(this._fog);
+      this._cloud.lerp(this.slate, 0.75 * k);
+      for (const m of this.cloudMats) m.color.copy(this._cloud);
+      (U.uZenith.value as THREE.Color).copy(this._zenith);
+      (U.uHorizon.value as THREE.Color).copy(this._sky);
+    }
     this.placeSun();
+  }
+
+  /** Storm dimming, 0..1 (applied by the next setDay). */
+  setGloom(k: number): void {
+    this.gloom = Math.max(0, Math.min(1, k));
   }
 
   get sunDir(): THREE.Vector3 {

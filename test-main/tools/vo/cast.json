@@ -1,12 +1,10 @@
 {
-  "note": "Who speaks each recorded line, for tools/vo/build_vo.mjs. Voices are Kokoro-82M v1.0 voices (Apache-2.0). 'say' overrides the spoken wording where the caption uses symbols or digits the voice would misread; the caption always shows locales.json.",
+  "note": "Who speaks each recorded line, for tools/vo/build_vo.mjs. Voices are Kokoro-82M v1.0 voices (Apache-2.0). 'say' overrides the spoken wording where the caption uses symbols or digits the voice would misread, or for how a name is said; the caption always shows locales.json. 'speakers' mixes a crowd line. Source of the words: Last Light Rescue complete game script (Dec 30, 2026).",
   "model": "onnx-community/Kokoro-82M-v1.0-ONNX",
   "dtype": "fp32",
   "speed": 0.95,
   "speakers": {
-    "base": "af_heart",
     "pilot": "am_michael",
-    "lead": "am_fenrir",
     "Jatin": "am_fenrir",
     "Karan": "bf_emma",
     "Tarun": "bm_george",
@@ -21,82 +19,218 @@
     "Ira": "bf_isabella",
     "Max": "bm_george",
     "Ana": "af_bella",
-    "Tej": "am_fenrir"
+    "Tej": "am_fenrir",
+    "sagar": "am_liam"
   },
   "lines": {
-    "practiceTap": "base",
-    "planQuestion": "base",
-    "voFireFirst": "base",
-    "voLastLeg": "base",
-    "relayTurn": { "speaker": "base", "say": "Relay. The route turns here." },
-    "callJatin": { "speaker": "base", "say": "Reach Juttin!" },
-    "callKaran": { "speaker": "base", "say": "Reach Kuh-run!" },
-    "callTarun": { "speaker": "base", "say": "Reach Tuh-roon!" },
-    "callAman": { "speaker": "base", "say": "Reach Ummun!" },
-    "callRishi": { "speaker": "base", "say": "Reach Rishy!" },
-    "voRising": "base",
-    "voShort": "base",
-    "voSlack": "base",
-    "voEmpty": "base",
-    "hintPalm49": "base",
-    "hintPalm38": "base",
-    "hintPalm63": { "speaker": "base", "say": "Which nine is inside the reef?" },
-    "hintPalm72": "base",
-    "hintKite43": "base",
-    "hintKite48": "base",
-    "hintKite57": "base",
-    "hintKite50": "base",
-    "hintKite60": "base",
-    "hintKite70": { "speaker": "base", "say": "Is the dashed six on the rope's path? Use it to find a side." },
-    "hintTwin64": "base",
-    "hintTwin71": { "speaker": "base", "say": "Do the three drops add up to seventeen?" },
-    "hintTwin69": { "speaker": "base", "say": "Do the three widths add up to twenty-one?" },
-    "hintTwin55": "base",
-    "hintOneEdge": "base",
-    "hintOneEdgeShort": "base",
-    "hintShort": "base",
-    "hintLong": "base",
-    "traceNote": "base",
-    "voTideLost": "base",
-    "voGateLost": "base",
-    "voHome": "base",
-    "voNextKite": "pilot",
-    "voNextTwin": "pilot",
-    "finaleLine": "base",
-    "voFinaleThanks": "lead",
-    "voRecap": "base",
-    "joinJatin": "Jatin",
-    "joinKaran": "Karan",
-    "joinTarun": "Tarun",
-    "joinAman": "Aman",
-    "joinRishi": "Rishi",
-    "joinNia": "Nia",
-    "joinLeo": "Leo",
-    "joinZia": "Zia",
-    "joinAsh": "Ash",
-    "joinMia": "Mia",
-    "joinRio": "Rio",
-    "joinIra": "Ira",
-    "joinMax": "Max",
-    "joinAna": "Ana",
-    "joinTej": "Tej",
-    "voStory1": "pilot",
-    "voStory2": "lead",
-    "voStory3": "base",
-    "voStory4": "base",
-    "voStory5": "base",
-    "cardVoPalm": { "speaker": "base", "say": "Palm Ridge. Five divers are waiting!" },
-    "cardVoKite": { "speaker": "base", "say": "Kite Point. Five more divers need you!" },
-    "cardVoTwin": { "speaker": "base", "say": "Twin Steps. The last five divers. Bring them home!" },
-    "practiceHow": "base",
-    "practiceLoadNow": "base",
-    "practiceFireNow": "base",
-    "practiceReady": "base",
-    "practiceRelayNote": "base",
-    "practiceNotThere": "base",
-    "practiceMissed": "base",
-    "practiceShort": "base",
-    "practiceLong": "base",
-    "hintRelay": "base"
+    "story1": {
+      "speaker": "pilot",
+      "say": "Lighthouse island ahead. Team one, jump!"
+    },
+    "story2": "Jatin",
+    "story3": "Karan",
+    "story4": "pilot",
+    "story6": "sagar",
+    "story7": "sagar",
+    "helpJatin": "Jatin",
+    "rescueNowJatin": {
+      "speaker": "sagar",
+      "say": "Let's rescue Juttin now!"
+    },
+    "rescuedJatin": {
+      "speaker": "sagar",
+      "say": "Yay! I have rescued Juttin!"
+    },
+    "helpKaran": "Karan",
+    "rescueNowKaran": {
+      "speaker": "sagar",
+      "say": "Let's rescue Kuh-run now!"
+    },
+    "rescuedKaran": {
+      "speaker": "sagar",
+      "say": "Yay! I have rescued Kuh-run!"
+    },
+    "helpTarun": "Tarun",
+    "rescueNowTarun": {
+      "speaker": "sagar",
+      "say": "Let's rescue Tuh-roon now!"
+    },
+    "rescuedTarun": {
+      "speaker": "sagar",
+      "say": "Yay! I have rescued Tuh-roon!"
+    },
+    "helpAman": "Aman",
+    "rescueNowAman": {
+      "speaker": "sagar",
+      "say": "Let's rescue Ummun now!"
+    },
+    "rescuedAman": {
+      "speaker": "sagar",
+      "say": "Yay! I have rescued Ummun!"
+    },
+    "helpRishi": "Rishi",
+    "rescueNowRishi": {
+      "speaker": "sagar",
+      "say": "Let's rescue Rishy now!"
+    },
+    "rescuedRishi": {
+      "speaker": "sagar",
+      "say": "Yay! I have rescued Rishy!"
+    },
+    "helpNia": "Nia",
+    "rescueNowNia": {
+      "speaker": "sagar",
+      "say": "Let's rescue Nee-uh now!"
+    },
+    "rescuedNia": {
+      "speaker": "sagar",
+      "say": "Yay! I have rescued Nee-uh!"
+    },
+    "helpLeo": "Leo",
+    "rescueNowLeo": {
+      "speaker": "sagar",
+      "say": "Let's rescue Leo now!"
+    },
+    "rescuedLeo": {
+      "speaker": "sagar",
+      "say": "Yay! I have rescued Leo!"
+    },
+    "helpZia": "Zia",
+    "rescueNowZia": {
+      "speaker": "sagar",
+      "say": "Let's rescue Zee-uh now!"
+    },
+    "rescuedZia": {
+      "speaker": "sagar",
+      "say": "Yay! I have rescued Zee-uh!"
+    },
+    "helpAsh": "Ash",
+    "rescueNowAsh": {
+      "speaker": "sagar",
+      "say": "Let's rescue Ash now!"
+    },
+    "rescuedAsh": {
+      "speaker": "sagar",
+      "say": "Yay! I have rescued Ash!"
+    },
+    "helpMia": "Mia",
+    "rescueNowMia": {
+      "speaker": "sagar",
+      "say": "Let's rescue Mee-uh now!"
+    },
+    "rescuedMia": {
+      "speaker": "sagar",
+      "say": "Yay! I have rescued Mee-uh!"
+    },
+    "helpRio": "Rio",
+    "rescueNowRio": {
+      "speaker": "sagar",
+      "say": "Let's rescue Ree-oh now!"
+    },
+    "rescuedRio": {
+      "speaker": "sagar",
+      "say": "Yay! I have rescued Ree-oh!"
+    },
+    "helpIra": "Ira",
+    "rescueNowIra": {
+      "speaker": "sagar",
+      "say": "Let's rescue Eera now!"
+    },
+    "rescuedIra": {
+      "speaker": "sagar",
+      "say": "Yay! I have rescued Eera!"
+    },
+    "helpMax": "Max",
+    "rescueNowMax": {
+      "speaker": "sagar",
+      "say": "Let's rescue Max now!"
+    },
+    "rescuedMax": {
+      "speaker": "sagar",
+      "say": "Yay! I have rescued Max!"
+    },
+    "helpAna": "Ana",
+    "rescueNowAna": {
+      "speaker": "sagar",
+      "say": "Let's rescue Ahna now!"
+    },
+    "rescuedAna": {
+      "speaker": "sagar",
+      "say": "Yay! I have rescued Ahna!"
+    },
+    "helpTej": "Tej",
+    "rescueNowTej": {
+      "speaker": "sagar",
+      "say": "Let's rescue Tayj now!"
+    },
+    "rescuedTej": {
+      "speaker": "sagar",
+      "say": "Yay! I have rescued Tayj!"
+    },
+    "emptyPost": "sagar",
+    "backToBase": "sagar",
+    "noRope": "sagar",
+    "tooLong": "sagar",
+    "phew": "sagar",
+    "cluePalm": "sagar",
+    "clueKite": "sagar",
+    "clueTwin": "sagar",
+    "planQuestion": "sagar",
+    "hintBack": "sagar",
+    "hintPalm49": "sagar",
+    "hintDotted": "sagar",
+    "hintKite50": "sagar",
+    "hintTwoMissing": "sagar",
+    "hintLong": "sagar",
+    "ruleShort": "sagar",
+    "ruleLong": "sagar",
+    "ruleExact": "sagar",
+    "ruleSum": "sagar",
+    "lookTop": "sagar",
+    "weDidIt": "sagar",
+    "learn1": "sagar",
+    "learn2": "sagar",
+    "learn3": "sagar",
+    "hintKite57": {
+      "speaker": "sagar",
+      "say": "Look at the right side. The whole side is sixteen kilometres. Which part is missing?"
+    },
+    "hintTwin71": {
+      "speaker": "sagar",
+      "say": "All the steps down add up to seventeen kilometres. Which step is missing?"
+    },
+    "hintTwin69": {
+      "speaker": "sagar",
+      "say": "All the steps across add up to twenty-one kilometres. Which step is missing?"
+    },
+    "hintShort7": {
+      "speaker": "sagar",
+      "say": "A side is missing. Start at Base and count all seven sides."
+    },
+    "hintShort8": {
+      "speaker": "sagar",
+      "say": "A side is missing. Start at Base and count all eight sides."
+    },
+    "radio1": "pilot",
+    "radio2": {
+      "speaker": "pilot",
+      "say": "Great work, Saa-gur! Team three is the last one. They are at Twin Steps, and the sun is setting."
+    },
+    "allHome": {
+      "speaker": "pilot",
+      "say": "All fifteen home before dark. Thank you, Lighthouse!"
+    },
+    "hooray": {
+      "speakers": [
+        "Jatin",
+        "Nia",
+        "Tarun",
+        "Mia",
+        "Rio",
+        "Ana",
+        "Leo"
+      ],
+      "say": "Hooray!"
+    }
   }
 }

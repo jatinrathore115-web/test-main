@@ -121,7 +121,8 @@ export class Audio {
   private tone(o: { bus: Bus; type: OscillatorType; f: number; f2?: number; at?: number; dur: number; gain: number; attack?: number; pan?: number; q?: number; filter?: number }): void {
     const ctx = this.ctx;
     const dest = this.out(o.bus, o.pan);
-    if (!ctx || !dest) return;
+    // exponential ramps cannot reach 0: a silent cue (k = 0) is simply not played
+    if (!ctx || !dest || !(o.gain > 0.0001)) return;
     const t = ctx.currentTime + (o.at ?? 0);
     const osc = ctx.createOscillator();
     osc.type = o.type;
@@ -149,7 +150,7 @@ export class Audio {
   private noise(o: { bus: Bus; at?: number; dur: number; gain: number; type?: BiquadFilterType; f: number; f2?: number; q?: number; attack?: number; pan?: number }): void {
     const ctx = this.ctx;
     const dest = this.out(o.bus, o.pan);
-    if (!ctx || !dest || !this.noiseBuf) return;
+    if (!ctx || !dest || !this.noiseBuf || !(o.gain > 0.0001)) return;
     const t = ctx.currentTime + (o.at ?? 0);
     const src = ctx.createBufferSource();
     src.buffer = this.noiseBuf;
@@ -157,7 +158,7 @@ export class Audio {
     const f = ctx.createBiquadFilter();
     f.type = o.type ?? 'bandpass';
     f.frequency.setValueAtTime(o.f, t);
-    if (o.f2) f.frequency.exponentialRampToValueAtTime(o.f2, t + o.dur);
+    if (o.f2) f.frequency.exponentialRampToValueAtTime(Math.max(20, o.f2), t + o.dur);
     f.Q.value = o.q ?? 1;
     const g = ctx.createGain();
     g.gain.setValueAtTime(0.0001, t);
@@ -213,6 +214,24 @@ export class Audio {
       case 'wahWah': [392, 370, 349.23, 311.13].forEach((f, i) => this.tone({ bus: 'effects', type: 'sawtooth', f, f2: i === 3 ? 277 : f * 0.985, at: i * 0.28, dur: i === 3 ? 0.75 : 0.26, gain: 0.045 * k, attack: 0.03, filter: 1400 })); break;
       case 'pop': this.tone({ bus: 'effects', type: 'sine', f: 600, f2: 1300, dur: 0.07, gain: 0.08 * k }); this.noise({ bus: 'effects', dur: 0.05, gain: 0.08 * k, f: 3000, q: 1.5 }); break;
       case 'reveal': this.tone({ bus: 'effects', type: 'sine', f: 880, dur: 0.25, gain: 0.05 * k }); break;
+      // the script's falls: rope runs out (whoosh + splash) or sags (zip + slide whistle + splash)
+      case 'ropeSlack': this.tone({ bus: 'effects', type: 'triangle', f: 210, f2: 120, dur: 0.45, gain: 0.07 * k }); this.noise({ bus: 'effects', dur: 0.35, gain: 0.08 * k, f: 600, q: 1.5, pan }); break;
+      case 'whoosh': this.noise({ bus: 'effects', dur: 0.6, gain: 0.26 * k, f: 500, f2: 2200, q: 0.9, attack: 0.15, pan }); break;
+      case 'zip': this.noise({ bus: 'effects', dur: 0.4, gain: 0.2 * k, f: 1800, f2: 5200, q: 4, pan }); break;
+      case 'slideWhistle': this.tone({ bus: 'effects', type: 'sine', f: 1500, f2: 260, dur: 1.0, gain: 0.09 * k, attack: 0.04 }); break;
+      case 'splash':
+        this.noise({ bus: 'effects', dur: 0.9, gain: 0.32 * k, type: 'lowpass', f: 2400, f2: 300, attack: 0.008, pan });
+        this.noise({ bus: 'effects', at: 0.04, dur: 0.5, gain: 0.12 * k, f: 4500, q: 0.8, pan });
+        this.tone({ bus: 'effects', type: 'sine', f: 110, f2: 45, dur: 0.3, gain: 0.12 * k });
+        break;
+      case 'pulleyTick': this.noise({ bus: 'effects', dur: 0.015, gain: 0.08 * k, f: 3800, q: 6, pan }); break;
+      case 'tick': this.tone({ bus: 'effects', type: 'sine', f: 1200 * (opts.rate ?? 1), dur: 0.07, gain: 0.07 * k }); break;
+      // the rescue boat speaks only with its horn and engine
+      case 'boatHorn':
+        this.tone({ bus: 'effects', type: 'sawtooth', f: 174.6, dur: 0.9, gain: 0.07 * k, attack: 0.04, filter: 900 });
+        this.tone({ bus: 'effects', type: 'sawtooth', f: 220, dur: 0.9, gain: 0.05 * k, attack: 0.04, filter: 900 });
+        break;
+      case 'cheer': for (let i = 0; i < 6; i++) this.noise({ bus: 'effects', at: i * 0.05, dur: 1.2, gain: 0.07 * k, f: 900 + i * 260, q: 1.2, attack: 0.1 }); break;
       default: break;
     }
   }
@@ -240,18 +259,20 @@ export class Audio {
     const nodes: AudioScheduledSourceNode[] = [];
     let setRate: (r: number) => void = () => undefined;
     let base = 0.1;
-    if (name === 'engine') {
-      base = 0.12;
+    if (name === 'engine' || name === 'boat') {
+      // the aircraft, or the rescue boat's outboard (higher, rougher)
+      base = name === 'boat' ? 0.1 : 0.12;
+      const f0 = name === 'boat' ? 96 : 62;
       const o1 = ctx.createOscillator(), o2 = ctx.createOscillator();
-      o1.type = 'sawtooth'; o2.type = 'sawtooth';
-      o1.frequency.value = 62; o2.frequency.value = 63.4;
-      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 380;
+      o1.type = 'sawtooth'; o2.type = name === 'boat' ? 'square' : 'sawtooth';
+      o1.frequency.value = f0; o2.frequency.value = f0 * 1.023;
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = name === 'boat' ? 620 : 380;
       const n = ctx.createBufferSource(); n.buffer = this.noiseBuf; n.loop = true;
       const nf = ctx.createBiquadFilter(); nf.type = 'bandpass'; nf.frequency.value = 220; nf.Q.value = 0.8;
       const ng = ctx.createGain(); ng.gain.value = 0.5;
       o1.connect(lp); o2.connect(lp); lp.connect(g); n.connect(nf).connect(ng).connect(g);
       nodes.push(o1, o2, n);
-      setRate = (r) => { o1.frequency.setTargetAtTime(62 * r, ctx.currentTime, 0.2); o2.frequency.setTargetAtTime(63.4 * r, ctx.currentTime, 0.2); };
+      setRate = (r) => { o1.frequency.setTargetAtTime(f0 * r, ctx.currentTime, 0.2); o2.frequency.setTargetAtTime(f0 * 1.023 * r, ctx.currentTime, 0.2); };
     } else if (name === 'wind' || name === 'sea' || name === 'rush') {
       base = name === 'sea' ? 0.18 : name === 'wind' ? 0.16 : 0.1;
       const n = ctx.createBufferSource(); n.buffer = this.noiseBuf; n.loop = true;

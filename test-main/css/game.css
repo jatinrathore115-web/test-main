@@ -78,9 +78,11 @@ button { font: inherit; color: inherit; }
 @media (orientation: portrait) {
   .map-still__front { inset: auto 0; top: calc(var(--pad) * 2 + var(--tap) + var(--safe-t)); height: 52%; object-fit: cover; object-position: 50% 50%; }
   .map-still[data-beat="home"] .map-still__front { object-position: 62% 50%; }
-  .map-still[data-beat="beat1"] .map-still__front { object-position: 58% 50%; }
-  .map-still[data-beat="beat3"] .map-still__front { object-position: 62% 50%; }
-  .map-still[data-beat="beat4"] .map-still__front { object-position: 40% 50%; }
+  .map-still[data-beat="shot1"] .map-still__front { object-position: 42% 50%; }
+  .map-still[data-beat="shot2"] .map-still__front { object-position: 30% 50%; }
+  .map-still[data-beat="shot3"] .map-still__front { object-position: 45% 50%; }
+  .map-still[data-beat="shot6"] .map-still__front { object-position: 30% 50%; }
+  .map-still[data-beat="finale"] .map-still__front { object-position: 42% 50%; }
 }
 
 .wordmark {
@@ -705,3 +707,189 @@ button { font: inherit; color: inherit; }
 .playtest__table thead th { color: var(--muted); font-weight: 700; }
 .playtest__small { font-size: var(--fs-0); color: var(--muted); }
 .playtest .actions { flex-wrap: wrap; }
+
+/* ===================================================================== game script (Dec 30 2026) */
+
+/* How to play (S09 rope rule + S10 four steps) */
+.howto { position: absolute; inset: 0; z-index: 6; display: flex; flex-direction: column; align-items: center; gap: clamp(8px, 1.6vmin, 18px);
+  padding: calc(var(--pad) + var(--safe-t)) calc(var(--pad) + var(--safe-r)) calc(var(--pad) + var(--safe-b)) calc(var(--pad) + var(--safe-l));
+  background: radial-gradient(120% 90% at 50% 30%, rgba(9, 40, 58, 0.78), rgba(4, 18, 27, 0.92)); overflow: hidden; }
+.howto__title { margin: 0; font-family: var(--font-display); font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; font-size: clamp(26px, 4.4vmin, 44px); line-height: 1; }
+.howto__stage { flex: 1 1 auto; min-height: 0; width: min(1180px, 100%); display: flex; flex-direction: column; justify-content: center; gap: clamp(8px, 1.6vmin, 16px); }
+.howto__rule { display: flex; flex-direction: column; gap: clamp(8px, 1.6vmin, 16px); min-height: 0; }
+.howto__cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(8px, 1.6vmin, 18px); min-height: 0; }
+.ht-card { margin: 0; background: rgba(18, 56, 76, 0.92); border-radius: var(--radius); padding: clamp(8px, 1.4vmin, 14px); display: flex; flex-direction: column; gap: 6px; min-height: 0; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25); }
+.ht-head { font-family: var(--font-display); font-weight: 800; font-size: var(--fs-2); letter-spacing: 0.06em; }
+.ht-card--short .ht-head { color: #ffb3a6; }
+.ht-card--long .ht-head { color: #ffd98a; }
+.ht-card--exact .ht-head { color: var(--mint); }
+.ht-svg { width: 100%; height: auto; max-height: 34vh; display: block; border-radius: 12px; background: linear-gradient(#b9dcef, #e4f1f6 70%); }
+.ht-sea { fill: #2f7fa6; }
+.ht-wave { fill: none; stroke: rgba(255, 255, 255, 0.55); stroke-width: 1.4; }
+.ht-cliff { fill: #6d7b5a; stroke: #4b5741; stroke-width: 1.2; }
+.ht-post { stroke: #5b3b22; stroke-width: 3.2; stroke-linecap: round; }
+.ht-socket { fill: #ffbf47; stroke: #8a5a10; stroke-width: 1; }
+.ht-rope { fill: none; stroke: #f3e2b5; stroke-width: 2.4; stroke-linecap: round; }
+.ht-rope--exact { stroke: #ffe28a; }
+.ht-splash { fill: none; stroke: #ffffff; stroke-width: 1.6; stroke-linecap: round; }
+.ht-splash ellipse { fill: rgba(255, 255, 255, 0.35); }
+.ht-sagar .ht-arms { opacity: 0; }
+.ht-sagar.is-hanging .ht-arms { opacity: 1; }
+.ht-line { margin: 0; min-height: 2.6em; font-weight: 700; font-size: var(--fs-1); }
+.howto__summary { margin: 0; text-align: center; font-weight: 800; font-size: var(--fs-2); color: var(--amber); min-height: 1.3em; }
+.howto__steps { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: clamp(10px, 2vmin, 24px); align-items: center; min-height: 0; }
+.ht-left, .ht-right { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+.ht-map { width: 100%; height: auto; max-height: 52vh; display: block; }
+.ht-land { fill: rgba(109, 166, 106, 0.55); stroke: none; }
+.ht-edge { stroke: rgba(247, 251, 247, 0.85); stroke-width: 3; stroke-linejoin: round; }
+.ht-seam { stroke: rgba(247, 251, 247, 0.55); stroke-width: 2.4; stroke-dasharray: 5 5; }
+.ht-tracer { stroke: var(--amber); stroke-width: 5; stroke-linejoin: round; stroke-linecap: round; }
+.ht-len { fill: var(--white); font-weight: 800; font-size: 15px; paint-order: stroke; stroke: rgba(4, 24, 38, 0.85); stroke-width: 4px; }
+.ht-len.is-lit { fill: var(--amber); }
+.ht-flag rect { fill: var(--amber); }
+.ht-flag path { fill: var(--ink); }
+.ht-diver circle { fill: var(--white); stroke: var(--ink); stroke-width: 2; }
+.ht-diver text { fill: var(--ink); font-weight: 800; font-size: 10px; }
+.ht-diver.is-safe circle { fill: var(--mint); }
+.ht-rider { fill: #ff6a3d; stroke: #fff; stroke-width: 1.6; }
+.ht-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.ht-step { padding: 8px 14px; border-radius: 12px; background: rgba(18, 56, 76, 0.6); color: var(--muted); font-size: var(--fs-1); transition: background-color 0.2s ease-out, color 0.2s ease-out; }
+.ht-step.is-on { background: rgba(255, 191, 71, 0.18); color: var(--white); box-shadow: inset 0 0 0 2px var(--amber); }
+.ht-step.is-done { color: var(--white); }
+.ht-sum { margin: 0; text-align: center; font-weight: 800; font-size: var(--fs-2); color: var(--amber); min-height: 1.3em; }
+.ht-pad { display: grid; gap: 8px; padding: 10px; border-radius: 14px; background: rgba(9, 40, 58, 0.9); }
+.ht-field { display: flex; align-items: baseline; justify-content: flex-end; gap: 6px; padding: 6px 12px; border-radius: 10px; background: #f7fbf7; color: var(--ink); font-weight: 800; font-size: var(--fs-2); min-height: 1.8em; }
+.ht-field__u { font-size: var(--fs-1); color: #5b6f77; }
+.ht-keys { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.ht-key { display: grid; place-items: center; height: 34px; border-radius: 8px; background: var(--key); font-weight: 800; transition: transform 0.12s ease-out, background-color 0.12s; }
+.ht-key.is-pressed { background: var(--amber); color: var(--ink); transform: scale(0.94); }
+.ht-pad__row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.ht-load, .ht-fire { display: grid; place-items: center; height: 38px; border-radius: 10px; font-weight: 800; background: var(--key-hi); }
+.ht-load.is-pressed, .ht-fire.is-pressed { background: var(--amber); color: var(--ink); }
+.ht-tip { margin: 0; text-align: center; font-weight: 700; font-size: var(--fs-1); color: var(--white); padding: 8px 14px; border-radius: 99px; background: rgba(247, 251, 247, 0.08); align-self: center; }
+.howto__foot { min-height: 56px; display: flex; justify-content: center; }
+@media (orientation: portrait) {
+  .howto__cards { grid-template-columns: 1fr; }
+  .ht-card { flex-direction: row; align-items: center; gap: 10px; }
+  .ht-card .ht-svg { width: 46%; max-height: 18vh; }
+  .ht-card .ht-head { writing-mode: horizontal-tb; min-width: 0; }
+  .ht-card { display: grid; grid-template-columns: 44% 1fr; grid-template-rows: auto 1fr; }
+  .ht-card .ht-svg { grid-row: 1 / span 2; width: 100%; }
+  .howto__steps { grid-template-columns: 1fr; }
+  .ht-map { max-height: 30vh; }
+  .ht-key { height: 28px; }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  .howto { gap: 6px; }
+  .howto__title { font-size: 22px; }
+  .ht-svg { max-height: 40vh; }
+  .ht-line { min-height: 2.4em; font-size: 13px; }
+  .ht-head { font-size: 15px; }
+  .ht-map { max-height: 54vh; }
+  .ht-step { padding: 4px 10px; font-size: 13px; }
+  .ht-key { height: 24px; }
+  .ht-load, .ht-fire { height: 28px; }
+  .howto__foot { min-height: 46px; }
+}
+
+/* HUD: mission name with five portraits that light up on rescue */
+.hud__name { font-weight: 800; }
+.hud__faces { display: inline-flex; gap: 6px; }
+.hud__face { display: inline-flex; border-radius: 50%; opacity: 0.42; filter: grayscale(0.85); box-shadow: 0 0 0 2px rgba(247, 251, 247, 0.25); transition: opacity 0.25s ease-out, filter 0.25s ease-out, box-shadow 0.25s ease-out; }
+.hud__face.is-lit { opacity: 1; filter: none; box-shadow: 0 0 0 2px var(--mint), 0 0 12px rgba(114, 225, 207, 0.7); }
+.hud__rope.is-empty b { color: #ff5a4a; }
+.hud__rope.is-empty { box-shadow: 0 0 0 3px #ff5a4a, 0 6px 20px rgba(0, 0, 0, 0.2); }
+.fire-wrap { position: relative; display: inline-flex; }
+.fire-bubble { position: absolute; right: calc(100% + 12px); top: 50%; transform: translateY(-50%); white-space: nowrap; padding: 10px 16px; border-radius: 14px; background: var(--white); color: var(--ink); font-weight: 800; font-size: var(--fs-1); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25); pointer-events: none; }
+.fire-bubble::after { content: ''; position: absolute; left: 100%; top: 50%; transform: translateY(-50%); border: 8px solid transparent; border-left-color: var(--white); }
+@media (orientation: portrait) {
+  .fire-bubble { right: auto; left: 50%; top: auto; bottom: calc(100% + 12px); transform: translateX(-50%); }
+  .fire-bubble::after { left: 50%; top: 100%; transform: translateX(-50%); border-left-color: transparent; border-top-color: var(--white); }
+}
+
+/* the desk: the help that stays above the question, and the worked-out missing sides */
+.chart-slot__hint { margin: 0; color: var(--amber); font-weight: 700; }
+.workings { margin: 6px 0 0; display: flex; flex-direction: column; gap: 4px; font-weight: 700; color: var(--mint); }
+
+/* world: name tags and flares */
+.world-name { background: var(--white); color: var(--ink); border-radius: 99px; padding: 4px 14px; font-size: var(--fs-2); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3); }
+.world-beacon--flare i { background: radial-gradient(circle, rgba(255, 240, 200, 0.95) 0 14%, rgba(255, 70, 40, 0.75) 32%, rgba(255, 40, 20, 0) 70%) !important; }
+
+/* pause: Resume, Start again, Sound, Home */
+.dialog--pause .actions--stack { flex-direction: column; }
+
+/* recap: What you learnt */
+.recap__title { font-family: var(--font-display); text-transform: uppercase; }
+.recap-card__map { position: relative; width: 100%; height: clamp(150px, 30vh, 300px); }
+.recap-card__map svg { height: 100%; }
+.recap__learn { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; flex: 1 1 380px; }
+.recap__learn-line { padding: 8px 14px; border-radius: 12px; background: rgba(18, 56, 76, 0.7); font-weight: 700; transition: background-color 0.25s ease-out, box-shadow 0.25s ease-out; }
+.recap__learn-line.is-on { background: rgba(255, 191, 71, 0.16); box-shadow: inset 0 0 0 2px var(--amber); }
+.recap__end { display: flex; flex-direction: column; align-items: flex-end; gap: 12px; }
+.recap__score { margin: 0; display: inline-flex; align-items: center; gap: 10px; }
+.recap__score .icon { color: var(--amber); width: 30px; height: 30px; }
+@media (orientation: portrait) {
+  .recap__cards { grid-template-columns: 1fr; }
+  .recap-card__map { height: clamp(150px, 24vh, 260px); }
+  .recap__end { align-items: stretch; width: 100%; }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  .recap-card__map { height: 34vh; }
+  .recap__learn-line { padding: 4px 10px; font-size: 13px; }
+}
+/* map view: the "Tap FIRE!" bubble sits above the desk's FIRE button so it never leaves the side panel */
+.side .fire-bubble { right: auto; left: 50%; top: auto; bottom: calc(100% + 12px); transform: translateX(-50%); }
+.side .fire-bubble::after { left: 50%; top: 100%; transform: translateX(-50%); border-left-color: transparent; border-top-color: var(--white); }
+/* the subtraction pill only shows while it has a sum to show */
+.hud__eq:empty { display: none; }
+/* narrow upright phones: the crew row, the rope balance and pause share one line; the sum sits under the target
+   label, clear of the spoken lines and of the minimap, 2x and FIRE at the bottom */
+@media (max-width: 720px) and (orientation: portrait) {
+  .hud__left { padding: 6px 10px; gap: 8px; }
+  .hud__left .hud__name, .hud__left .pill__sep { display: none; }
+  .hud__faces { gap: 3px; zoom: 0.8; }
+  .hud__right { gap: 8px; }
+  .hud__right .hud__rope { padding: 6px 10px; gap: 6px; }
+  .hud__rope .pill__muted { font-size: 12px; }
+  .hud__rope b { font-size: 22px; }
+  .hud__eq { bottom: auto; top: calc(var(--pad) * 4 + 168px + var(--safe-t)); font-size: var(--fs-1); }
+}
+/* narrow upright phones: a tighter keypad of fixed height, so the map above it gets the room (game script: the
+   map fills the space above the keypad, and nothing scrolls); the caption rides right on top of the panel */
+@media (max-width: 520px) and (orientation: portrait) {
+  .side { height: clamp(318px, 42vh, 380px); max-height: none; padding-top: 6px; }
+  .side .card { gap: 6px; padding: 10px; }
+  .keys { gap: 6px; }
+  .key { min-height: 42px; }
+  .entry { height: 46px; font-size: 26px; }
+  .side .btn--big { min-height: 48px; }
+  .has-desk .captions { bottom: calc(clamp(318px, 42vh, 380px) + 8px + var(--safe-b)); }
+  .has-desk .chart-host { margin-bottom: 84px; }
+}
+/* short upright phones (about 640 px tall): a tighter keypad and question so the map keeps a usable size, and
+   How to play folds its steps into two columns so nothing overlaps */
+@media (orientation: portrait) and (max-height: 700px) {
+  .side { height: 262px; }
+  .side .card { gap: 5px; padding: 8px; }
+  .keys { gap: 5px; }
+  .key { min-height: 36px; font-size: 18px; }
+  .entry { height: 40px; font-size: 24px; }
+  .side .btn--big { min-height: 42px; }
+  .has-desk .captions { bottom: calc(262px + 6px + var(--safe-b)); }
+  .has-desk .chart-host { margin-bottom: 70px; }
+  .chart-slot__q { font-size: var(--fs-1); }
+  .caption { padding: 6px 12px; font-size: 14px; }
+  .howto { gap: 4px; }
+  .howto__title { font-size: 22px; }
+  .ht-map { max-height: 22vh; }
+  .ht-list { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+  .ht-step { padding: 4px 8px; font-size: 12px; }
+  .ht-key { height: 24px; }
+  .ht-load, .ht-fire { height: 30px; }
+  .ht-tip { font-size: 13px; padding: 6px 10px; }
+  .howto__foot { min-height: 46px; }
+}
+/* short landscape phones: the sum rides above the bottom row so 2x and FIRE never cover it */
+@media (orientation: landscape) and (max-height: 520px) {
+  .hud__eq { bottom: calc(var(--pad) + var(--safe-b) + 62px); }
+}

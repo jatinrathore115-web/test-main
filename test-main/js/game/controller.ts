@@ -1,34 +1,37 @@
 // The one finite-state controller. Inputs dispatch events; views render state. Every asynchronous completion carries
 // the transition token it was started with, and a stale token is ignored. Nothing here reads animation frames or text.
+//
+// The flow follows the game script (Last Light Rescue complete game script, pp. 2-9):
+//   title -> intro (seven-shot story; Skip lands on How to play) -> howto (rope rule + four steps, every new game)
+//   -> brief (meet the team, the map, the clue) -> plan (question, keypad, Load Rope)
+//   -> target -> flight -> slide ... (one FIRE per side) -> success (sum, perimeter, stars)
+//   -> transition (the Pilot on the radio) -> brief ... -> finale -> recap.
+// A short or sagging rope plays shotFail (fall, splash, boat), then retry (the hint on the map, Try Again).
+// There is no timer anywhere: thinking time never changes the map, the input, the stars or the difficulty.
 
 import { GameClock, type Now } from './clock';
 import { planShot, type ShotPlan } from './rope';
 import type { Route } from './route';
 import { recordBest, starsFor } from './scoring';
-import {
-  type Checkpoint, type CheckpointPhase, type Progress, type SaveFile, type Settings, type Store,
-  DEFAULT_SETTINGS, SAVE_VERSION, emptyProgress, parseSave,
-} from './save';
-import { type Diagnosis, type Teaching, diagnose, ladderLevel } from './teaching';
-import { isExpired, secondsLeft, urgentFor, type Urgent } from './tide';
+import { type Progress, type SaveFile, type Settings, type Store, DEFAULT_SETTINGS, SAVE_VERSION, emptyProgress, parseSave } from './save';
+import { type Diagnosis, type Teaching, diagnose, helpLevel } from './teaching';
 
 export type Phase =
-  | 'boot' | 'title' | 'intro' | 'brief' | 'practice' | 'survey' | 'plan' | 'target' | 'flight' | 'slide'
-  | 'shotFail' | 'tideFail' | 'retry' | 'success' | 'transition' | 'finale' | 'recap';
+  | 'boot' | 'title' | 'intro' | 'howto' | 'brief' | 'plan' | 'target' | 'flight' | 'slide'
+  | 'shotFail' | 'retry' | 'success' | 'transition' | 'finale' | 'recap';
 
-export type FailKind = 'short' | 'empty' | 'slack' | 'tideIsland' | 'tideBase';
+export type FailKind = 'short' | 'empty' | 'slack';
 
 export interface Failure {
   kind: FailKind;
-  /** The shot that failed (maths misses only). */
+  /** The shot that failed. */
   shot: ShotPlan | null;
-  /** Targeted check for the entry (maths misses only). */
-  diagnosis: Diagnosis | null;
-  /** Hint ladder level after this miss (0 for timeouts). */
+  /** The script's message for the number that was loaded. */
+  diagnosis: Diagnosis;
+  /** Help level after this miss: 1 on the map, 2 also above the question, 3 the missing sides worked out. */
   level: 0 | 1 | 2 | 3;
-  /** Diver whose island flooded (tideIsland). */
-  name: string | null;
-  entry: number | null;
+  /** The number that was loaded (kept privately to choose the hint; never shown as an error amount). */
+  entry: number;
 }
 
 export interface GameState {
@@ -41,45 +44,39 @@ export interface GameState {
   loaded: number;
   remaining: number;
   collectedIds: string[];
-  elapsedActive: number;
+  /** Failed tries in this mission (it sets the stars and the help level). */
   misses: number;
   revealedEdges: number[];
   speed: 1 | 2;
+  /** 2x appears after the first real rescue of a run and stays until the player turns it off. */
+  speedUnlocked: boolean;
   settings: Settings;
   // ---- supporting fields
   token: number;
   shot: ShotPlan | null;
   failure: Failure | null;
-  lastEntry: number | null;
-  untimed: boolean;
   paused: boolean;
   mode: 'campaign' | 'replay';
   progress: Progress;
-  /** Diver who joined on the latest completed leg (for "[Name] joined!"). */
+  /** Diver who joined on the latest completed leg. */
   joined: string | null;
   /** Stars earned on the latest success. */
   earned: number;
-  /** A saved run exists that Continue can restore. */
-  canContinue: boolean;
+  /** Stars awarded in this run, one slot per mission (the recap's "Stars: n out of 9"). */
+  runStars: Record<string, number>;
   /** The save could not be read and was reset. */
   saveCorrupt: boolean;
-  /** The mission clock has started (it starts at the first Fire of an attempt). */
-  started: boolean;
   /** The story is being watched again from Settings (it returns to the title when it ends). */
   storyOnly: boolean;
-  /** Mission number (0-based) that Continue would resume, for the title button. */
-  continueMission: number | null;
 }
 
 export type GameEvent =
   | { type: 'BOOTED' }
   | { type: 'START' }
-  | { type: 'CONTINUE' }
   | { type: 'WATCH_STORY' }
   | { type: 'INTRO_DONE'; token: number }
+  | { type: 'HOWTO_DONE' }
   | { type: 'BRIEF_DONE'; token: number }
-  | { type: 'PRACTICE_DONE' }
-  | { type: 'READY' }
   | { type: 'KEY'; digit: number }
   | { type: 'ERASE' }
   | { type: 'CLEAR' }
@@ -88,10 +85,8 @@ export type GameEvent =
   | { type: 'LATCH'; token: number }
   | { type: 'FLIGHT_FAILED'; token: number }
   | { type: 'SLIDE_DONE'; token: number }
-  | { type: 'TIDE_DONE'; token: number }
-  | { type: 'ACK' }
+  | { type: 'FAIL_DONE'; token: number }
   | { type: 'RETRY' }
-  | { type: 'RETRY_UNTIMED' }
   | { type: 'NEXT' }
   | { type: 'TRANSITION_DONE'; token: number }
   | { type: 'FINISH' }
@@ -105,20 +100,16 @@ export type GameEvent =
   | { type: 'SPEED' }
   | { type: 'SETTINGS'; patch: Partial<Settings> };
 
-export type Cue =
-  | { type: 'rising'; urgent: Urgent }
-  | { type: 'pulse'; urgent: Urgent }
-  | { type: 'timeout'; failure: Failure }
-  | { type: 'saved' };
+export type Cue = { type: 'saved' };
 
-type Listener = (s: Readonly<GameState>, prev: Readonly<GameState>, ev: GameEvent | { type: 'TICK' }) => void;
+type Listener = (s: Readonly<GameState>, prev: Readonly<GameState>, ev: GameEvent) => void;
 type CueListener = (c: Cue) => void;
 
-/** Phases in which the mission clock counts (once the first rope has been fired). */
-const TIMED_PHASES: Phase[] = ['target'];
 /** Phases whose panel slides in before input is accepted (the 'settle' hold). */
 const SETTLE_PHASES: Phase[] = ['plan', 'target'];
 const INPUT_WHILE_PAUSED = new Set<GameEvent['type']>(['RESUME', 'RESTART_MISSION', 'HOME', 'SETTINGS', 'PAUSE']);
+/** Phases inside a mission where "Start again" makes sense. */
+const RESTARTABLE: Phase[] = ['plan', 'target', 'flight', 'slide', 'shotFail', 'retry'];
 
 export interface ControllerOptions {
   routes: Route[];
@@ -130,14 +121,14 @@ export interface ControllerOptions {
 export class GameController {
   readonly routes: Route[];
   readonly teaching: Teaching[];
+  /** Holds only (settling panels, pause, hidden tab): there is no countdown. */
   readonly clock: GameClock;
   private readonly store: Store;
   private s: GameState;
   private listeners = new Set<Listener>();
   private cueListeners = new Set<CueListener>();
-  private warned = { rising: false, pulse: false };
   private dispatching = false;
-  private queue: (GameEvent | { type: 'TICK' })[] = [];
+  private queue: GameEvent[] = [];
 
   constructor(opts: ControllerOptions) {
     this.routes = opts.routes;
@@ -147,17 +138,11 @@ export class GameController {
     const loaded = parseSave(opts.store.read(), this.routes);
     this.s = {
       missionIndex: 0, missionId: this.routes[0].id, attemptId: 0, phase: 'boot', edgeIndex: 0, entered: '', loaded: 0, remaining: 0,
-      collectedIds: [], elapsedActive: 0, misses: 0, revealedEdges: [], speed: 1, settings: loaded.file.settings,
-      token: 1, shot: null, failure: null, lastEntry: null, untimed: false, paused: false, mode: 'campaign',
-      progress: loaded.file.progress, joined: null, earned: 0,
-      canContinue: !!loaded.file.checkpoint && loaded.file.checkpoint.phase !== 'recap', saveCorrupt: loaded.corrupt,
-      started: false, storyOnly: false,
-      continueMission: loaded.file.checkpoint && loaded.file.checkpoint.phase !== 'recap' ? loaded.file.checkpoint.missionIndex : null,
+      collectedIds: [], misses: 0, revealedEdges: [], speed: 1, speedUnlocked: false, settings: loaded.file.settings,
+      token: 1, shot: null, failure: null, paused: false, mode: 'campaign',
+      progress: loaded.file.progress, joined: null, earned: 0, runStars: {}, saveCorrupt: loaded.corrupt, storyOnly: false,
     };
-    this.savedCheckpoint = loaded.file.checkpoint;
   }
-
-  private savedCheckpoint: Checkpoint | null;
 
   get state(): Readonly<GameState> {
     return this.s;
@@ -171,28 +156,10 @@ export class GameController {
     return this.teaching[this.s.missionIndex];
   }
 
-  /** Whether the active clock counts in this state (independent of holds). */
-  get timed(): boolean {
-    return !this.s.untimed && !this.s.settings.relaxedTide;
-  }
-
-  /** The clock is counting in this state (timed, started, in a rescue phase). */
-  private counting(s: Readonly<GameState> = this.s): boolean {
-    return TIMED_PHASES.includes(s.phase) && s.started && !s.untimed && !s.settings.relaxedTide;
-  }
-
   /** The next post this leg aims at, derived from state. */
   target(s: Readonly<GameState> = this.s): { edgeIndex: number; to: Route['posts'][number] } {
     const e = this.route.edges[s.edgeIndex];
     return { edgeIndex: s.edgeIndex, to: this.route.posts[e.to] };
-  }
-
-  urgent(s: Readonly<GameState> = this.s): Urgent {
-    return urgentFor(this.route, s.collectedIds);
-  }
-
-  secondsLeft(): number {
-    return secondsLeft(this.urgent().deadline, this.clock.elapsed());
   }
 
   subscribe(fn: Listener): () => void {
@@ -215,62 +182,19 @@ export class GameController {
     let accepted = false;
     try {
       accepted = this.apply(ev);
-      while (this.queue.length) {
-        const next = this.queue.shift()!;
-        if (next.type === 'TICK') this.applyTick();
-        else this.apply(next);
-      }
+      while (this.queue.length) this.apply(this.queue.shift()!);
     } finally {
       this.dispatching = false;
     }
     return accepted;
   }
 
-  /** Called every frame by the host loop: refreshes elapsed time, fires warnings and timeouts. */
-  tick(): void {
-    if (this.dispatching) { this.queue.push({ type: 'TICK' }); return; }
-    this.dispatching = true;
-    try { this.applyTick(); } finally { this.dispatching = false; }
-  }
-
-  private applyTick(): void {
-    if (!this.counting() || this.s.paused) return;
-    const elapsed = this.clock.elapsed();
-    if (this.checkTimeout(elapsed, { type: 'TICK' })) return;
-    const urgent = this.urgent();
-    const left = urgent.deadline - elapsed;
-    if (left <= 20 && !this.warned.rising) {
-      this.warned.rising = true;
-      this.emitCue({ type: 'rising', urgent });
-    }
-    if (left <= 8 && !this.warned.pulse) {
-      this.warned.pulse = true;
-      this.emitCue({ type: 'pulse', urgent });
-    }
-    if (Math.abs(elapsed - this.s.elapsedActive) >= 0.05) this.commit({ ...this.s, elapsedActive: elapsed }, { type: 'TICK' });
-  }
-
-  /** Timeout wins at elapsed >= deadline, checked only while it is the player's turn to fire. */
-  private checkTimeout(elapsed: number, ev: GameEvent | { type: 'TICK' }): boolean {
-    if (this.s.phase !== 'target' || !this.counting()) return false;
-    const urgent = this.urgent();
-    if (!isExpired(urgent.deadline, elapsed)) return false;
-    const failure: Failure = {
-      kind: urgent.kind === 'base' ? 'tideBase' : 'tideIsland', shot: null, diagnosis: null, level: 0, name: urgent.name, entry: null,
-    };
-    this.go({ ...this.s, phase: 'tideFail', failure, elapsedActive: urgent.deadline }, ev);
-    this.emitCue({ type: 'timeout', failure });
-    this.saveCheckpoint('retry');
-    return true;
-  }
+  /** Kept for the host loop; there is no clock to advance. */
+  tick(): void { /* no timer */ }
 
   private apply(ev: GameEvent): boolean {
     const s = this.s;
     if (s.paused && !INPUT_WHILE_PAUSED.has(ev.type)) return false;
-    // Read the clock again before applying any player input in a timed phase.
-    if (s.phase === 'target' && ev.type === 'FIRE') {
-      if (this.checkTimeout(this.clock.elapsed(), ev)) return false;
-    }
     if ('token' in ev && ev.token !== s.token) return false; // stale callback
     // Like Fire, the keypad works only once the planning panel has settled (typing during its slide-in costs nothing).
     if (s.phase === 'plan' && ['KEY', 'ERASE', 'CLEAR', 'LOAD'].includes(ev.type) && this.clock.isHeld('settle')) return false;
@@ -279,42 +203,28 @@ export class GameController {
         if (s.phase !== 'boot') return false;
         return this.go({ ...s, phase: 'title' }, ev);
       case 'START':
-        if (s.phase !== 'title' && s.phase !== 'recap') return false;
-        return this.startCampaign(ev, true);
+        // START always begins a new game with the full opening (Home returns here).
+        if (s.phase !== 'title') return false;
+        return this.newGame(ev, 'intro');
       case 'PLAY_AGAIN':
+        // An immediate replay leaves out the long opening but always shows How to play.
         if (s.phase !== 'recap') return false;
-        return this.startCampaign(ev, true);
-      case 'CONTINUE':
-        return s.phase === 'title' && this.restore(ev);
+        return this.newGame(ev, 'howto');
       case 'WATCH_STORY':
         if (s.phase !== 'title') return false;
         return this.go({ ...s, phase: 'intro', storyOnly: true, paused: false }, ev);
       case 'INTRO_DONE': {
         if (s.phase !== 'intro') return false;
         const progress = { ...s.progress, storySeen: true };
-        if (s.storyOnly) {
-          const ok = this.go({ ...s, phase: 'title', storyOnly: false, progress }, ev);
-          this.persist();
-          return ok;
-        }
-        // first run: the story, then practice, then the mission card
-        const ok = this.go({ ...s, phase: s.progress.practiceDone ? 'brief' : 'practice', progress }, ev);
+        const ok = this.go({ ...s, phase: s.storyOnly ? 'title' : 'howto', storyOnly: false, progress }, ev);
         this.persist();
         return ok;
       }
+      case 'HOWTO_DONE':
+        if (s.phase !== 'howto') return false;
+        return this.go({ ...s, phase: 'brief' }, ev);
       case 'BRIEF_DONE':
         if (s.phase !== 'brief') return false;
-        return this.go({ ...s, phase: 'plan' }, ev);
-      case 'PRACTICE_DONE': {
-        if (s.phase !== 'practice') return false;
-        const progress = { ...s.progress, practiceDone: true };
-        const ok = this.go({ ...s, phase: 'brief', progress }, ev);
-        this.saveCheckpoint('survey');
-        return ok;
-      }
-      case 'READY':
-        // the island survey screen is gone; an old Ready goes straight to the question
-        if (s.phase !== 'survey') return false;
         return this.go({ ...s, phase: 'plan' }, ev);
       case 'KEY': {
         if (s.phase !== 'plan' || !Number.isInteger(ev.digit) || ev.digit < 0 || ev.digit > 9) return false;
@@ -330,10 +240,10 @@ export class GameController {
         if (s.phase !== 'plan' || s.entered === '') return false;
         return this.commit({ ...s, entered: '' }, ev);
       case 'LOAD': {
-        if (s.phase !== 'plan') return false;
+        // Any whole number from 0 to 999 is a real attempt (0, 4 and 100 included); a blank box cannot load.
+        if (s.phase !== 'plan' || !/^\d{1,3}$/.test(s.entered)) return false;
         const n = Number(s.entered);
-        if (!/^\d{1,3}$/.test(s.entered) || !Number.isInteger(n) || n < 1 || n > 999) return false; // empty or zero: no miss
-        return this.go({ ...s, phase: 'target', loaded: n, remaining: n, lastEntry: n }, ev);
+        return this.go({ ...s, phase: 'target', loaded: n, remaining: n }, ev);
       }
       case 'FIRE':
         return this.fire(ev);
@@ -349,18 +259,13 @@ export class GameController {
       }
       case 'SLIDE_DONE':
         return this.slideDone(ev);
-      case 'TIDE_DONE':
-        if (s.phase !== 'tideFail') return false;
-        return this.go({ ...s, phase: 'retry' }, ev);
-      case 'ACK':
+      case 'FAIL_DONE':
+        // the fall, the splash and the boat (watched or tapped away): the map returns with the hint
         if (s.phase !== 'shotFail') return false;
         return this.go({ ...s, phase: 'retry' }, ev);
       case 'RETRY':
         if (s.phase !== 'retry') return false;
-        return this.freshAttempt(ev, 'plan', false);
-      case 'RETRY_UNTIMED':
-        if (s.phase !== 'retry') return false;
-        return this.freshAttempt(ev, 'plan', true);
+        return this.freshAttempt(ev, true);
       case 'NEXT':
         if (s.phase !== 'success' || s.mode !== 'campaign' || s.missionIndex >= this.routes.length - 1) return false;
         return this.enterMission(s.missionIndex + 1, 'transition', 'campaign', ev);
@@ -371,39 +276,31 @@ export class GameController {
         if (s.phase !== 'success') return false;
         const last = s.missionIndex === this.routes.length - 1;
         if (s.mode === 'campaign' && !last) return false;
-        const ok = this.go({ ...s, phase: s.mode === 'campaign' ? 'finale' : 'recap' }, ev);
-        if (s.mode !== 'campaign') this.saveCheckpoint('recap');
-        return ok;
+        return this.go({ ...s, phase: s.mode === 'campaign' ? 'finale' : 'recap' }, ev);
       }
-      case 'FINALE_DONE': {
+      case 'FINALE_DONE':
         if (s.phase !== 'finale') return false;
-        const ok = this.go({ ...s, phase: 'recap' }, ev);
-        this.saveCheckpoint('recap');
-        return ok;
-      }
+        return this.go({ ...s, phase: 'recap' }, ev);
       case 'REPLAY':
+        // a single mission again from the recap: secondary, and it never changes this run's stars
         if (s.phase !== 'recap' || !Number.isInteger(ev.missionIndex) || !this.routes[ev.missionIndex]) return false;
         return this.enterMission(ev.missionIndex, 'transition', 'replay', ev);
-      case 'HOME': {
+      case 'HOME':
         if (s.phase === 'boot' || s.phase === 'title') return false;
-        this.saveClock();
-        const canContinue = this.savedCheckpoint !== null && this.savedCheckpoint.phase !== 'recap';
-        this.clock.setWanted(false);
-        const continueMission = canContinue ? (this.savedCheckpoint as Checkpoint).missionIndex : null;
-        return this.go({ ...s, phase: 'title', paused: false, canContinue, continueMission, storyOnly: false }, ev);
-      }
+        return this.go({ ...s, phase: 'title', paused: false, storyOnly: false }, ev);
       case 'PAUSE':
         if (s.paused || ['boot', 'title'].includes(s.phase)) return false;
         return this.commit({ ...s, paused: true }, ev);
       case 'RESUME':
         if (!s.paused) return false;
         return this.commit({ ...s, paused: false }, ev);
-      case 'RESTART_MISSION': {
-        if (['boot', 'title', 'recap', 'finale', 'intro', 'brief', 'practice'].includes(s.phase)) return false;
-        // a restart skips the mission card and goes straight back to the question
-        return this.freshAttempt(ev, 'plan', s.untimed, false);
-      }
+      case 'RESTART_MISSION':
+        // "Start again": this mission from Base with a blank answer. No new mistake is charged; earlier failed tries
+        // and completed missions are kept.
+        if (!RESTARTABLE.includes(s.phase)) return false;
+        return this.freshAttempt(ev, false);
       case 'SPEED':
+        if (!s.speedUnlocked) return false;
         return this.commit({ ...s, speed: s.speed === 1 ? 2 : 1 }, ev);
       case 'SETTINGS': {
         const settings = { ...s.settings, ...ev.patch };
@@ -420,20 +317,11 @@ export class GameController {
     if (s.phase !== 'target') return false;
     if (this.clock.isHeld('settle')) return false; // Fire is enabled only once the view has settled
     const shot = planShot(this.route, s.edgeIndex, s.remaining);
-    const elapsed = this.clock.elapsed();
-    if (shot.outcome === 'ok') {
-      // Pre-shot snapshot: a reload mid-flight returns here, so a pickup can never happen twice.
-      this.saveCheckpoint('target', { ...s, elapsedActive: elapsed, started: true });
-      return this.go({ ...s, phase: 'flight', shot, elapsedActive: elapsed, joined: null, started: true }, ev);
-    }
-    // A short, empty or slack shot is a maths miss. It is decided now and saved at the retry point, so neither a
-    // reload nor a reset can erase or duplicate it.
+    if (shot.outcome === 'ok') return this.go({ ...s, phase: 'flight', shot, joined: null }, ev);
+    // Too short (or nothing left) on this side, or too long on the way back: one failed try, decided now.
     const misses = s.misses + 1;
-    const diagnosis = diagnose(this.route, this.teach, s.loaded);
-    const failure: Failure = { kind: shot.outcome as FailKind, shot, diagnosis, level: ladderLevel(misses), name: null, entry: s.loaded };
-    const ok = this.go({ ...s, phase: 'flight', shot, misses, failure, elapsedActive: elapsed, joined: null }, ev);
-    this.saveCheckpoint('retry');
-    return ok;
+    const failure: Failure = { kind: shot.outcome as FailKind, shot, diagnosis: diagnose(this.route, this.teach, s.loaded), level: helpLevel(misses), entry: s.loaded };
+    return this.go({ ...s, phase: 'flight', shot, misses, failure, joined: null }, ev);
   }
 
   private slideDone(ev: GameEvent): boolean {
@@ -448,157 +336,80 @@ export class GameController {
       collectedIds = [...collectedIds, to.name];
       joined = to.name;
     }
+    // the speed button appears after the first real rescue and stays for the rest of the run
+    const speedUnlocked = s.speedUnlocked || joined !== null;
     if (s.shot.final) {
+      // Only a closed route with nothing left and all five aboard is a win (five portraits alone are not).
       const won = s.remaining === 0 && collectedIds.length === route.pickups.length;
-      if (!won) return false; // cannot happen with a valid plan; never award a partial win
+      if (!won) return false;
+      const earned = starsFor(s.misses);
       const { table } = recordBest(s.progress.best, route.id, s.misses);
-      const campaignDone = s.mode === 'campaign' && !s.progress.campaignDone.includes(route.id)
-        ? [...s.progress.campaignDone, route.id] : s.progress.campaignDone;
-      const progress = { ...s.progress, best: table, campaignDone };
-      const ok = this.go({ ...s, phase: 'success', collectedIds, edgeIndex: e.index, joined, earned: starsFor(s.misses), progress, shot: null }, ev);
-      this.saveCheckpoint('success');
+      const runStars = s.mode === 'campaign' ? { ...s.runStars, [route.id]: earned } : s.runStars;
+      const ok = this.go({ ...s, phase: 'success', collectedIds, edgeIndex: e.index, joined, earned, runStars, speedUnlocked, progress: { ...s.progress, best: table }, shot: null }, ev);
+      this.persist();
       return ok;
     }
-    const ok = this.go({ ...s, phase: 'target', edgeIndex: s.edgeIndex + 1, collectedIds, joined, shot: null }, ev);
-    this.saveCheckpoint('target');
-    return ok;
+    return this.go({ ...s, phase: 'target', edgeIndex: s.edgeIndex + 1, collectedIds, joined, speedUnlocked, shot: null }, ev);
   }
 
-  private startCampaign(ev: GameEvent, intro: boolean): boolean {
-    const progress = { ...this.s.progress, campaignDone: [] };
-    this.s = { ...this.s, progress, storyOnly: false };
-    this.savedCheckpoint = null;
-    // The story plays the first time only; practice the first time only; then the mission card.
-    const first: Phase = !intro ? 'transition' : !progress.storySeen ? 'intro' : !progress.practiceDone ? 'practice' : 'brief';
+  /** A new game: the run, its stars and the speed reset; settings and best results stay. */
+  private newGame(ev: GameEvent, first: 'intro' | 'howto'): boolean {
+    this.s = { ...this.s, runStars: {}, speed: 1, speedUnlocked: false, storyOnly: false };
     return this.enterMission(0, first, 'campaign', ev);
   }
 
   private enterMission(index: number, phase: Phase, mode: 'campaign' | 'replay', ev: GameEvent): boolean {
-    this.clock.reset();
-    this.warned = { rising: false, pulse: false };
     const s = this.s;
-    const ok = this.go({
-      ...s, started: false, missionIndex: index, missionId: this.routes[index].id, attemptId: s.attemptId + 1, phase, edgeIndex: 0, entered: '', loaded: 0,
-      remaining: 0, collectedIds: [], elapsedActive: 0, misses: 0, revealedEdges: [], shot: null, failure: null, lastEntry: null,
-      untimed: false, paused: false, mode, joined: null, earned: 0, canContinue: false,
-    }, ev);
-    this.saveCheckpoint('survey');
-    return ok;
-  }
-
-  /** Fresh time and people for this mission; learning history (misses) and prior missions are kept. */
-  private freshAttempt(ev: GameEvent, phase: 'plan' | 'survey', untimed: boolean, keepLast = true): boolean {
-    this.clock.reset();
-    this.warned = { rising: false, pulse: false };
-    const s = this.s;
-    const ok = this.go({
-      ...s, started: false, attemptId: s.attemptId + 1, phase, edgeIndex: 0, entered: '', loaded: 0, remaining: 0, collectedIds: [], elapsedActive: 0,
-      revealedEdges: [], shot: null, failure: keepLast ? s.failure : null, untimed, paused: false, joined: null,
-    }, ev);
-    this.saveCheckpoint(phase);
-    return ok;
-  }
-
-  private restore(ev: GameEvent): boolean {
-    const c = this.savedCheckpoint;
-    if (!c || c.phase === 'recap') return false;
-    const route = this.routes[c.missionIndex];
-    this.clock.set(c.elapsedActive);
-    this.warned = { rising: false, pulse: false };
-    let failure: Failure | null = null;
-    if (c.phase === 'retry' && c.failKind) {
-      const maths = c.failKind === 'short' || c.failKind === 'empty' || c.failKind === 'slack';
-      failure = {
-        kind: c.failKind, shot: null, level: maths ? ladderLevel(c.misses) : 0, entry: c.lastEntry,
-        diagnosis: maths && c.lastEntry ? diagnose(route, this.teaching[c.missionIndex], c.lastEntry) : null,
-        name: c.failKind === 'tideIsland' ? (c.failName ?? urgentFor(route, c.collectedIds).name) : null,
-      };
-    }
-    // A mission-start checkpoint opens on the mission card (or practice, if a first run left before finishing it).
-    const phase: Phase = c.phase === 'survey'
-      ? (c.mode === 'campaign' && c.missionIndex === 0 && !this.s.progress.practiceDone ? 'practice' : 'brief')
-      : c.phase;
     return this.go({
-      ...this.s, missionIndex: c.missionIndex, missionId: route.id, mode: c.mode, attemptId: c.attemptId + 1, phase,
-      edgeIndex: c.edgeIndex, entered: c.entered, loaded: c.loaded, remaining: c.remaining, collectedIds: c.collectedIds.slice(),
-      elapsedActive: c.elapsedActive, misses: c.misses, revealedEdges: c.revealedEdges.slice(), untimed: c.untimed,
-      lastEntry: c.lastEntry, failure, shot: null, joined: null, paused: true, canContinue: false,
-      earned: c.phase === 'success' ? starsFor(c.misses) : 0,
-      started: c.phase === 'target' && (c.elapsedActive > 0 || c.edgeIndex > 0), storyOnly: false,
+      ...s, missionIndex: index, missionId: this.routes[index].id, attemptId: s.attemptId + 1, phase, edgeIndex: 0, entered: '', loaded: 0,
+      remaining: 0, collectedIds: [], misses: 0, revealedEdges: [], shot: null, failure: null, paused: false, mode, joined: null, earned: 0,
+    }, ev);
+  }
+
+  /**
+   * Back to the question with an empty box, from the first side. Try Again keeps the failure (it chooses the help);
+   * Start again clears it. Hidden sides are hidden again, even if a crossing showed them.
+   */
+  private freshAttempt(ev: GameEvent, keepFailure: boolean): boolean {
+    const s = this.s;
+    return this.go({
+      ...s, attemptId: s.attemptId + 1, phase: 'plan', edgeIndex: 0, entered: '', loaded: 0, remaining: 0, collectedIds: [],
+      revealedEdges: [], shot: null, failure: keepFailure ? s.failure : null, paused: false, joined: null,
     }, ev);
   }
 
   // ------------------------------------------------------------------ state plumbing
-  /** Phase change: new transition token, clock re-evaluated. */
-  private go(next: GameState, ev: GameEvent | { type: 'TICK' }): boolean {
+  /** Phase change: new transition token. */
+  private go(next: GameState, ev: GameEvent): boolean {
     next = { ...next, token: this.s.token + 1 };
     if (SETTLE_PHASES.includes(next.phase) && next.phase !== this.s.phase) this.clock.hold('settle', true);
     return this.commit(next, ev);
   }
 
   /** Same phase, new values (keypad entry, pause, settings). */
-  private commit(next: GameState, ev: GameEvent | { type: 'TICK' }): boolean {
+  private commit(next: GameState, ev: GameEvent): boolean {
     const prev = this.s;
     this.s = next;
     this.clock.hold('paused', next.paused);
-    this.clock.setWanted(this.counting(next));
     if (!SETTLE_PHASES.includes(next.phase)) this.clock.hold('settle', false);
-    if (next.phase !== prev.phase || ev.type !== 'TICK') this.s = { ...this.s, elapsedActive: this.clock.elapsed() };
     for (const fn of this.listeners) fn(this.s, prev, ev);
     return true;
   }
 
-  /**
-   * Keep the tide where it is when the player leaves (Home, hidden or closed page): the time already spent goes into
-   * this mission's checkpoint, so Continue resumes the same clock instead of a fresh one. Deadlines never reset.
-   */
-  saveClock(): void {
-    const c = this.savedCheckpoint;
-    if (!c || c.missionIndex !== this.s.missionIndex || c.phase !== 'target') return;
-    const elapsed = this.clock.elapsed();
-    if (!(elapsed > c.elapsedActive)) return;
-    this.savedCheckpoint = { ...c, elapsedActive: elapsed };
-    this.persist();
-  }
-
-  /** The view reports that a timed panel has settled and input is usable; the clock may start. */
+  /** The view reports that a panel has settled and input is usable. */
   settled(): void {
     this.clock.hold('settle', false);
   }
 
-  /** Block or release the clock for a host reason (hidden tab, resize, context loss, blocking overlay). */
+  /** Block input for a host reason (hidden tab, resize, context loss, blocking overlay). */
   hold(reason: string, on: boolean): void {
     this.clock.hold(reason, on);
   }
 
-  private emitCue(c: Cue): void {
-    for (const fn of this.cueListeners) fn(c);
-  }
-
-  private saveCheckpoint(phase: CheckpointPhase, from: GameState = this.s): void {
-    const s = from;
-    const failKind = phase === 'retry' && s.failure ? s.failure.kind : null;
-    const clean = phase === 'survey' || phase === 'plan' || phase === 'retry';
-    this.savedCheckpoint = {
-      missionIndex: s.missionIndex, mode: s.mode, attemptId: s.attemptId, phase,
-      edgeIndex: clean ? 0 : s.edgeIndex, entered: phase === 'plan' ? s.entered : '', loaded: clean ? 0 : s.loaded,
-      remaining: clean ? 0 : s.remaining, collectedIds: clean ? [] : s.collectedIds.slice(),
-      elapsedActive: phase === 'target' ? s.elapsedActive : 0, misses: s.misses,
-      revealedEdges: phase === 'target' ? s.revealedEdges.slice() : [], untimed: s.untimed, lastEntry: s.lastEntry, failKind,
-      failName: failKind === 'tideIsland' ? s.failure?.name ?? null : null,
-    };
-    this.persist();
-  }
-
   private persist(): void {
-    const file: SaveFile = { v: SAVE_VERSION, settings: this.s.settings, progress: this.s.progress, checkpoint: this.savedCheckpoint };
+    const file: SaveFile = { v: SAVE_VERSION, settings: this.s.settings, progress: this.s.progress };
     this.store.write(JSON.stringify(file));
-    this.emitCue({ type: 'saved' });
-  }
-
-  /** Testing and diagnostics only: the current checkpoint (never contains an answer before it is solved). */
-  checkpoint(): Checkpoint | null {
-    return this.savedCheckpoint;
+    for (const fn of this.cueListeners) fn({ type: 'saved' });
   }
 }
 

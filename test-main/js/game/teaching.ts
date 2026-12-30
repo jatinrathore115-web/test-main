@@ -1,5 +1,7 @@
-// Diagnosis without guessing the learner's intent. Entries are never marked wrong on load: after a short or slack
-// shot, the entry is matched against likely mistakes and phrased as a check. The hint ladder grows with misses.
+// Hints from the game script. A load is never marked wrong: after the rope runs out or sags, the number the child
+// typed is matched against the script's table for that mission (exact matches first), then the direction of the
+// mistake picks the fallback. A hint never names a total or how far off the answer was, and a long answer never
+// gets a hint that asks for more rope. The help grows with each failed try (see helpLevel).
 
 import type { Route } from './route';
 import teachingData from '../data/teaching.json';
@@ -13,9 +15,11 @@ export interface Relation {
 
 export interface Teaching {
   theme: 'palm' | 'kite' | 'twin';
+  /** Sagar's one clue on the map, said once the whole shape is legible. */
+  clueKey: string;
   relations: Relation[];
+  /** Exact typed numbers with their own message (the script's table). */
   diagnosis: Record<string, string>;
-  ladderTitleKey: string;
 }
 
 const TEACHING = teachingData as unknown as Record<string, Teaching>;
@@ -69,40 +73,29 @@ export function sumText(route: Route, revealed: readonly number[] = [], blanks =
   return route.edges.map((e) => (e.hidden && blanks && !revealed.includes(e.number) ? '?' : String(e.length))).join(' + ');
 }
 
-export type DiagnosisKind = 'specific' | 'oneEdge' | 'oneEdgeShort' | 'short' | 'long';
+export type DiagnosisKind = 'specific' | 'short' | 'long';
 
 export interface Diagnosis {
   kind: DiagnosisKind;
   hintKey: string;
-  /** One-based edge numbers to highlight on the chart. */
-  highlightEdges: number[];
-  /** Trace the entire loop on the chart. */
-  showLoop: boolean;
+  /** Number of outside sides, for "count all {n} sides". */
+  sides: number;
 }
 
-/** Match a failed entry to one targeted, check-style hint. */
+/** Match a failed load to the script's message for that mission. */
 export function diagnose(route: Route, teaching: Teaching, entry: number): Diagnosis {
+  const sides = route.edges.length;
   const specific = teaching.diagnosis[String(entry)];
-  if (specific) return { kind: 'specific', hintKey: specific, highlightEdges: [], showLoop: false };
-  if (route.edges.some((e) => e.length === entry)) {
-    return { kind: 'oneEdge', hintKey: 'hintOneEdge', highlightEdges: [], showLoop: true };
-  }
-  const missing = route.perimeter - entry;
-  const matches = route.edges.filter((e) => e.length === missing).map((e) => e.number);
-  // Left out the sides at a relay (a corner with no diver): those sides use rope too.
-  const atRelay = route.edges.filter((e) => route.posts[e.from].kind === 'relay' || route.posts[e.to].kind === 'relay');
-  const relayHit = atRelay.filter((e) => e.length === missing).map((e) => e.number);
-  const relayAll = atRelay.reduce((n, e) => n + e.length, 0);
-  if (missing > 0 && (relayHit.length > 0 || (atRelay.length > 0 && relayAll === missing))) {
-    return { kind: 'oneEdgeShort', hintKey: 'hintRelay', highlightEdges: relayHit.length ? relayHit : atRelay.map((e) => e.number), showLoop: false };
-  }
-  if (matches.length > 0) return { kind: 'oneEdgeShort', hintKey: 'hintOneEdgeShort', highlightEdges: matches, showLoop: false };
-  if (entry < route.perimeter) return { kind: 'short', hintKey: 'hintShort', highlightEdges: [], showLoop: false };
-  return { kind: 'long', hintKey: 'hintLong', highlightEdges: [], showLoop: false };
+  if (specific) return { kind: 'specific', hintKey: specific, sides };
+  if (entry < route.perimeter) return { kind: 'short', hintKey: sides === 7 ? 'hintShort7' : 'hintShort8', sides };
+  return { kind: 'long', hintKey: 'hintLong', sides };
 }
 
-/** Hint ladder level for a miss count: 1 = result + clue, 2 = also trace the exterior, 3 = relationships + equation. */
-export function ladderLevel(misses: number): 0 | 1 | 2 | 3 {
+/**
+ * Help after each failed try (the script): 1 = the message on the map; 2 = the same message also stays above the
+ * question; 3 = the missing sides are worked out on the map (the child still adds the total).
+ */
+export function helpLevel(misses: number): 0 | 1 | 2 | 3 {
   if (misses <= 0) return 0;
   return misses >= 3 ? 3 : (misses as 1 | 2);
 }

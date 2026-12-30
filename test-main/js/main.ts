@@ -6,12 +6,10 @@ import { Audio } from './audio/audio';
 import { Director } from './director';
 import { GameController } from './game/controller';
 import { buildRoute, type MissionData, type Route } from './game/route';
-import { addRun, playtestStore } from './game/playtest';
 import { localStore } from './game/save';
 import { teachingFor } from './game/teaching';
 import { h } from './ui/dom';
 import { MapStage } from './ui/mapstage';
-import { PlaytestPanel } from './ui/playtest';
 import { probeWebGL2, pickQuality } from './world/renderer';
 import type { Stage, StageEnv } from './world/stage';
 import { WorldStage } from './world/world';
@@ -50,11 +48,7 @@ function chooseMapOrRetry(reason: string): Promise<'map' | '3d'> {
 
 async function boot(): Promise<void> {
   await step(0.08, 'loadCore');
-  // The mission clock lives in missions.json (missionSec). For playtests, ?clock=<seconds> sets it for every mission
-  // without a rebuild (any value from 30 to 900).
-  const clock = Number(params.get('clock'));
-  const clockOverride = Number.isFinite(clock) && clock >= 30 && clock <= 900 ? clock : null;
-  const routes: Route[] = (missionsData as unknown as MissionData[]).map((m) => buildRoute(clockOverride ? { ...m, missionSec: clockOverride } : m));
+  const routes: Route[] = (missionsData as unknown as MissionData[]).map((m) => buildRoute(m));
   const teaching = routes.map((r) => teachingFor(r.id));
   let offset = 0;
   const now = testMode ? () => performance.now() + offset : undefined;
@@ -71,7 +65,7 @@ async function boot(): Promise<void> {
     if (probe.ok) {
       try {
         const env: StageEnv = { say: () => undefined, sfx: () => undefined, loop: () => undefined };
-        const start = Math.min(routes.length - 1, Math.max(0, ctrl.state.continueMission ?? 0));
+        const start = 0;
         world = new WorldStage(canvas, pickQuality(), env, floatLayer, (p) => step(0.3 + p * 0.6, p < 0.5 ? 'loadCrew' : 'loadShaders'),
           { route: routes[start], teaching: teaching[start], index: start });
         await (world as WorldStage).ready;
@@ -107,21 +101,6 @@ async function boot(): Promise<void> {
   }
   director.start();
 
-  if (params.has('playtest')) {
-    // Playtest log for setting the mission clock: every mission that ends (all home, or the tide wins) is kept on
-    // this device, and the home screen offers the report. Off in normal play.
-    new PlaytestPanel(ui, playtestStore, routes.map((r) => ({ id: r.id, name: r.name })));
-    app.classList.add('is-playtest');
-    ctrl.subscribe((s, prev) => {
-      if (s.phase === prev.phase || (s.phase !== 'success' && s.phase !== 'tideFail')) return;
-      const route = routes[s.missionIndex];
-      addRun(playtestStore, {
-        mission: route.id, clockSec: route.baseCutoff, usedSec: Math.min(route.baseCutoff, s.elapsedActive),
-        inTime: s.phase === 'success', timed: !s.untimed && !s.settings.relaxedTide, misses: s.misses, at: new Date().toISOString(),
-      });
-    });
-  }
-
   if (testMode) {
     // Test hooks. They expose the player's own state only: never an answer, a perimeter or a hidden length.
     window.__LLR = {
@@ -129,10 +108,12 @@ async function boot(): Promise<void> {
         const s = ctrl.state;
         return { phase: s.phase, token: s.token, missionIndex: s.missionIndex, edgeIndex: s.edgeIndex, entered: s.entered, loaded: s.loaded,
           remaining: s.remaining, collected: s.collectedIds.slice(), misses: s.misses, earned: s.earned, paused: s.paused, speed: s.speed,
-          elapsed: ctrl.clock.elapsed(), clockRunning: ctrl.clock.running, holds: ctrl.clock.heldReasons(), failure: s.failure?.kind ?? null,
-          hint: s.failure?.diagnosis?.hintKey ?? null, level: s.failure?.level ?? 0, best: s.progress.best, mode: world ? '3d' : 'map' };
+          speedUnlocked: s.speedUnlocked, holds: ctrl.clock.heldReasons(), failure: s.failure?.kind ?? null, failedEdge: s.failure?.shot?.edgeIndex ?? null,
+          hint: s.failure?.diagnosis?.hintKey ?? null, level: s.failure?.level ?? 0, runStars: { ...s.runStars }, best: s.progress.best,
+          revealed: s.revealedEdges.slice(), mode: world ? '3d' : 'map' };
       },
       advance: (sec: number) => { offset += sec * 1000; },
+      dispatch: (ev: Parameters<typeof ctrl.dispatch>[0]) => ctrl.dispatch(ev),
       stats: () => ({ ...director.stats, listeners: director.listenerCount() }),
       skip: () => (document.querySelector('[data-testid="skip"]') as HTMLButtonElement | null)?.click(),
       loseContext: () => (world as WorldStage | null)?.debugLoseContext(),

@@ -134,7 +134,7 @@ export class Chart {
       scale, minX: r.bounds.minX, maxY: r.bounds.maxY, width: W, height: H,
       ox: (W - bw * scale) / 2, oy: (H - bh * scale) / 2,
     };
-    this.fs = compact ? 0 : Math.round(Math.max(14, Math.min(24, Math.min(W, H) / 22)));
+    this.fs = compact ? 0 : Math.round(Math.max(12, Math.min(24, Math.min(W, H) / 22)));
     this.svg.style.setProperty('--label-fs', `${this.fs}px`);
     this.render();
     this.onLayout?.(this.map);
@@ -156,7 +156,7 @@ export class Chart {
       this.g.guides.appendChild(s('line', { class: 'c-guide', x1: ax, y1: ay, x2: bx, y2: by }));
       if (!compact) {
         const [mx, my] = P(gd.mid);
-        this.g.guides.appendChild(this.chip(mx, my, String(gd.length), 'c-guide-chip'));
+        this.g.guides.appendChild(this.chip(mx, my, `${gd.length} ${T('km')}`, 'c-guide-chip'));
       }
     }
 
@@ -221,7 +221,7 @@ export class Chart {
         const name = post.name as string;
         const cls = ['c-diver', this.progress.safe.includes(name) ? 'is-safe' : '', this.progress.flooded.includes(name) ? 'is-flooded' : '', this.progress.next === post.index ? 'is-next' : ''].join(' ');
         this.g.markers.appendChild(s('g', { class: cls, transform: `translate(${x} ${y})` },
-          s('circle', { r: rad }), s('text', { y: 1, style: `font-size:${Math.round(rad * 1.05)}px`, text: String((post.pickup as number) + 1) })));
+          s('circle', { r: rad }), s('text', { y: 1, style: `font-size:${Math.round(rad * 1.05)}px`, text: (post.name as string).charAt(0) })));
         markerBoxes.push({ x: x - rad, y: y - rad, w: rad * 2, h: rad * 2 });
       }
     }
@@ -327,15 +327,16 @@ export class Chart {
     // Reserve space for guide chips and the polygon's own segments.
     for (const gd of r.guides) {
       const [mx, my] = this.project(gd.mid);
-      const w = this.fs * 2, h = this.fs * 1.5;
+      const w = this.fs * 3.4, h = this.fs * 1.5;
       placed.push({ x: mx - w / 2, y: my - h / 2, w, h });
     }
     const segs = r.edges.map((e) => [...this.project(e.a), ...this.project(e.b)] as [number, number, number, number]);
     for (const e of r.edges) {
       const unknown = e.hidden && !this.progress.revealed.includes(e.number);
-      const text = unknown ? '?' : String(e.length);
+      // every length carries its unit (km), unknown sides included: "? km"
+      const text = `${unknown ? '?' : String(e.length)} ${T('km')}`;
       const fs = this.fs;
-      const w = unknown ? fs * 1.7 : fs * 0.62 * text.length + 6, h = unknown ? fs * 1.6 : fs * 1.1;
+      const w = unknown ? fs * 0.62 * text.length + fs * 0.9 : fs * 0.6 * text.length + 6, h = unknown ? fs * 1.6 : fs * 1.1;
       const [mx, my] = this.project(e.mid);
       // Screen-space outward normal (y flips).
       const nx = e.normal[0], ny = -e.normal[1];
@@ -368,7 +369,7 @@ export class Chart {
       if (unknown) {
         this.g.labels.appendChild(s('g', { class: 'c-unknown', transform: `translate(${cx} ${cy})` },
           s('rect', { x: -w / 2, y: -h / 2, width: w, height: h, rx: 7 }),
-          s('text', { 'text-anchor': 'middle', 'dominant-baseline': 'central', style: `font-size:${fs}px`, text: '?' })));
+          s('text', { 'text-anchor': 'middle', 'dominant-baseline': 'central', style: `font-size:${fs}px`, text })));
       } else {
         const revealed = e.hidden;
         this.g.labels.appendChild(s('g', { class: 'c-label' },

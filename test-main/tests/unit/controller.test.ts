@@ -1,12 +1,12 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+// The controller against the game script (Dec 30 2026) and the implementation brief's test tables.
+import { describe, expect, it } from 'vitest';
 import missions from '../../js/data/missions.json';
 import { GameController, type GameState } from '../../js/game/controller';
 import { GameClock } from '../../js/game/clock';
 import { buildRoute, type MissionData } from '../../js/game/route';
 import { memoryStore, parseSave, SAVE_VERSION } from '../../js/game/save';
-import { starsFor, recordBest, totalRescued, totalStars } from '../../js/game/scoring';
+import { recordBest, starsFor, totalStars } from '../../js/game/scoring';
 import { teachingFor } from '../../js/game/teaching';
-import { formatClock, secondsLeft, shoreStage } from '../../js/game/tide';
 
 const routes = (missions as unknown as MissionData[]).map(buildRoute);
 const teaching = routes.map((r) => teachingFor(r.id));
@@ -22,18 +22,23 @@ function make(store = memoryStore(), time = new FakeTime()) {
   return { c, time, store };
 }
 
-/** Drive the controller like the views do: complete every sequence immediately with its token. */
+/** Drive the controller like the views do: complete every cinematic and How to play at once. */
 function finishSequences(c: GameController) {
   for (let guard = 0; guard < 50; guard++) {
     const s = c.state;
     if (s.phase === 'intro') c.dispatch({ type: 'INTRO_DONE', token: s.token });
+    else if (s.phase === 'howto') c.dispatch({ type: 'HOWTO_DONE' });
     else if (s.phase === 'brief') c.dispatch({ type: 'BRIEF_DONE', token: s.token });
-    else if (s.phase === 'practice') c.dispatch({ type: 'PRACTICE_DONE' });
-    else if (s.phase === 'survey') c.dispatch({ type: 'READY' });
     else if (s.phase === 'transition') c.dispatch({ type: 'TRANSITION_DONE', token: s.token });
     else break;
   }
   if (c.state.phase === 'plan' || c.state.phase === 'target') c.settled();
+}
+
+function start(c: GameController) {
+  c.dispatch({ type: 'BOOTED' });
+  c.dispatch({ type: 'START' });
+  finishSequences(c);
 }
 
 function enter(c: GameController, n: number) {
@@ -42,7 +47,7 @@ function enter(c: GameController, n: number) {
   c.settled();
 }
 
-/** Fire one leg and complete flight + slide. Returns the phase reached. */
+/** Fire one side and complete the flight and slide (or the failed flight). Returns the phase reached. */
 function leg(c: GameController): GameState['phase'] {
   c.settled();
   c.dispatch({ type: 'FIRE' });
@@ -58,375 +63,362 @@ function leg(c: GameController): GameState['phase'] {
   return c.state.phase;
 }
 
-const phaseOf = (c: GameController): GameState['phase'] => c.state.phase;
+/** Load `n` and fire side after side until something other than the next aim happens. Balances after each side. */
+function play(c: GameController, n: number): { phase: GameState['phase']; balances: number[]; failedEdge: number | null } {
+  enter(c, n);
+  const balances: number[] = [];
+  let failedEdge: number | null = null;
+  for (let guard = 0; guard < 20; guard++) {
+    const before = c.state.edgeIndex;
+    const ph = leg(c);
+    if (ph === 'shotFail') { failedEdge = before + 1; break; }
+    balances.push(c.state.remaining);
+    if (ph !== 'target') break;
+  }
+  return { phase: c.state.phase, balances, failedEdge };
+}
 
-function toPlan(c: GameController) {
-  c.dispatch({ type: 'BOOTED' });
-  c.dispatch({ type: 'START' });
+/** After a fall: the boat (FAIL_DONE), then Try Again back to the question. */
+function retry(c: GameController) {
+  c.dispatch({ type: 'FAIL_DONE', token: c.state.token });
+  expect(c.state.phase).toBe('retry');
+  c.dispatch({ type: 'RETRY' });
+  c.settled();
+}
+
+function next(c: GameController) {
+  c.dispatch({ type: c.state.missionIndex === 2 ? 'FINISH' : 'NEXT' });
   finishSequences(c);
 }
 
-describe('clock', () => {
-  it('counts only while wanted and unheld', () => {
-    const t = new FakeTime();
-    const k = new GameClock(t.now);
-    t.advance(5);
-    expect(k.elapsed()).toBe(0);
-    k.setWanted(true);
-    t.advance(2);
-    expect(k.elapsed()).toBeCloseTo(2);
-    k.hold('paused', true);
-    t.advance(100);
-    expect(k.elapsed()).toBeCloseTo(2);
-    k.hold('paused', false);
-    t.advance(1);
-    expect(k.elapsed()).toBeCloseTo(3);
+describe('the opening and How to play', () => {
+  it('START plays the story, then How to play, then meet the team, then the question', () => {
+    const { c } = make();
+    c.dispatch({ type: 'BOOTED' });
+    expect(c.state.phase).toBe('title');
+    c.dispatch({ type: 'START' });
+    expect(c.state.phase).toBe('intro');
+    c.dispatch({ type: 'INTRO_DONE', token: c.state.token });
+    expect(c.state.phase).toBe('howto');
+    c.dispatch({ type: 'HOWTO_DONE' });
+    expect(c.state.phase).toBe('brief');
+    c.dispatch({ type: 'BRIEF_DONE', token: c.state.token });
+    expect(c.state.phase).toBe('plan');
+    expect(c.state.entered).toBe('');
   });
-  it('formats ceil(deadline − elapsed) clamped at zero', () => {
-    expect(secondsLeft(90, 89.999)).toBe(1);
-    expect(secondsLeft(90, 90)).toBe(0);
-    expect(secondsLeft(90, 95)).toBe(0);
-    expect(secondsLeft(90, 0)).toBe(90);
-    expect(formatClock(90)).toBe('1:30');
-    expect(formatClock(5)).toBe('0:05');
-    expect([0.5, 0.65, 0.85, 1].map(shoreStage)).toEqual(['dry', 'foam', 'wet', 'covered']);
+
+  it('START always plays the full opening, even after a finished game (no continue)', () => {
+    const store = memoryStore();
+    const a = make(store).c;
+    start(a);
+    a.dispatch({ type: 'HOME' });
+    expect(a.state.phase).toBe('title');
+    a.dispatch({ type: 'START' });
+    expect(a.state.phase).toBe('intro');
+    const b = make(store).c;
+    b.dispatch({ type: 'BOOTED' });
+    b.dispatch({ type: 'START' });
+    expect(b.state.phase).toBe('intro');
+  });
+
+  it('Play Again goes through How to play (it may leave out the long opening) and resets 2x and the run stars', () => {
+    const { c } = make();
+    start(c);
+    for (const n of [54, 64, 76]) { expect(play(c, n).phase).toBe('success'); next(c); }
+    c.dispatch({ type: 'FINALE_DONE', token: c.state.token });
+    expect(c.state.phase).toBe('recap');
+    expect(c.state.speedUnlocked).toBe(true);
+    c.dispatch({ type: 'PLAY_AGAIN' });
+    expect(c.state.phase).toBe('howto');
+    expect(c.state.speedUnlocked).toBe(false);
+    expect(c.state.speed).toBe(1);
+    expect(c.state.runStars).toEqual({});
+  });
+
+  it('a stale cinematic callback is ignored', () => {
+    const { c } = make();
+    c.dispatch({ type: 'BOOTED' });
+    c.dispatch({ type: 'START' });
+    const stale = c.state.token - 1;
+    expect(c.dispatch({ type: 'INTRO_DONE', token: stale })).toBe(false);
+    expect(c.state.phase).toBe('intro');
   });
 });
 
-describe('controller flow', () => {
-  let h: ReturnType<typeof make>;
-  beforeEach(() => { h = make(); toPlan(h.c); });
-
-  it('first run passes through practice, then the survey and plan', () => {
-    expect(h.c.state.phase).toBe('plan');
-    expect(h.c.state.progress.practiceDone).toBe(true);
+describe('the question and keypad', () => {
+  it('accepts any whole number 0..999 (0 included); a blank box cannot load', () => {
+    const { c } = make();
+    start(c);
+    expect(c.dispatch({ type: 'LOAD' })).toBe(false);
+    c.dispatch({ type: 'KEY', digit: 0 });
+    expect(c.state.entered).toBe('0');
+    c.dispatch({ type: 'KEY', digit: 0 });
+    expect(c.state.entered).toBe('0');
+    expect(c.dispatch({ type: 'LOAD' })).toBe(true);
+    expect(c.state.phase).toBe('target');
+    expect(c.state.loaded).toBe(0);
   });
 
-  it('keypad collapses leading zeros, caps at three digits, rejects empty and zero without a miss', () => {
-    const c = h.c;
-    c.dispatch({ type: 'LOAD' });
-    expect(c.state.phase).toBe('plan');
-    c.dispatch({ type: 'KEY', digit: 0 });
-    c.dispatch({ type: 'LOAD' });
-    expect(c.state.phase).toBe('plan');
-    expect(c.state.misses).toBe(0);
-    c.dispatch({ type: 'KEY', digit: 0 });
-    c.dispatch({ type: 'KEY', digit: 5 });
-    expect(c.state.entered).toBe('5');
-    c.dispatch({ type: 'KEY', digit: 4 });
-    c.dispatch({ type: 'KEY', digit: 1 });
-    c.dispatch({ type: 'KEY', digit: 9 });
-    expect(c.state.entered).toBe('541');
+  it('three digits at most; erase and clear', () => {
+    const { c } = make();
+    start(c);
+    for (const d of [9, 9, 9, 9]) c.dispatch({ type: 'KEY', digit: d });
+    expect(c.state.entered).toBe('999');
     c.dispatch({ type: 'ERASE' });
-    expect(c.state.entered).toBe('54');
+    expect(c.state.entered).toBe('99');
     c.dispatch({ type: 'CLEAR' });
     expect(c.state.entered).toBe('');
   });
 
-  it('wins Palm Ridge with 54: deducts once per leg, relays add nobody, six riders reach Base', () => {
-    const c = h.c;
-    enter(c, 54);
-    expect(c.state.phase).toBe('target');
-    const seen: number[] = [];
-    const joined: (string | null)[] = [];
-    for (let i = 0; i < 8; i++) {
-      expect(leg(c)).toBe(i < 7 ? 'target' : 'success');
-      seen.push(c.state.remaining);
-      joined.push(c.state.joined);
-    }
-    expect(seen).toEqual([49, 45, 39, 30, 24, 21, 16, 0]);
-    expect(joined).toEqual(['Jatin', null, 'Karan', 'Tarun', null, 'Aman', 'Rishi', null]);
+  it('the keypad waits for the panel to settle', () => {
+    const { c } = make();
+    c.dispatch({ type: 'BOOTED' });
+    c.dispatch({ type: 'START' });
+    c.dispatch({ type: 'INTRO_DONE', token: c.state.token });
+    c.dispatch({ type: 'HOWTO_DONE' });
+    c.dispatch({ type: 'BRIEF_DONE', token: c.state.token });
+    expect(c.dispatch({ type: 'KEY', digit: 5 })).toBe(false);
+    c.settled();
+    expect(c.dispatch({ type: 'KEY', digit: 5 })).toBe(true);
+  });
+});
+
+describe('rope balances (brief test table)', () => {
+  it('Palm Ridge 54: 49, 45, 39, 30, 24, 21, 16, 0', () => {
+    const { c } = make();
+    start(c);
+    const r = play(c, 54);
+    expect(r.balances).toEqual([49, 45, 39, 30, 24, 21, 16, 0]);
+    expect(r.phase).toBe('success');
     expect(c.state.collectedIds).toEqual(['Jatin', 'Karan', 'Tarun', 'Aman', 'Rishi']);
-    expect(c.state.earned).toBe(3);
-    expect(c.state.progress.best['palm-ridge']).toEqual({ stars: 3, misses: 0 });
+  });
+
+  it('Kite Point 64: 50, 47, 42, 37, 30, 16, 0', () => {
+    const { c } = make();
+    start(c);
+    play(c, 54); next(c);
+    const r = play(c, 64);
+    expect(r.balances).toEqual([50, 47, 42, 37, 30, 16, 0]);
+    expect(r.phase).toBe('success');
+  });
+
+  it('Twin Steps 76: 59, 51, 46, 39, 31, 25, 21, 0', () => {
+    const { c } = make();
+    start(c);
+    play(c, 54); next(c);
+    play(c, 64); next(c);
+    const r = play(c, 76);
+    expect(r.balances).toEqual([59, 51, 46, 39, 31, 25, 21, 0]);
+    expect(r.phase).toBe('success');
+  });
+});
+
+describe('wrong answers fail on the right side (brief edge cases)', () => {
+  const cases: [number, number, number, 'short' | 'empty' | 'slack'][] = [
+    // mission, typed, failing side, kind
+    [0, 4, 1, 'short'],
+    [0, 5, 2, 'empty'], // reaches Jatin exactly, then nothing is left
+    [0, 38, 8, 'empty'], // the rope is used up exactly at Rishi: nothing left for the way back
+    [0, 53, 8, 'short'],
+    [0, 55, 8, 'slack'],
+    [0, 63, 8, 'slack'],
+    [1, 48, 7, 'empty'],
+    [1, 70, 7, 'slack'],
+    [2, 64, 0, 'short'], // somewhere before Base
+    [2, 77, 8, 'slack'],
+  ];
+  for (const [m, n, edge, kind] of cases) {
+    it(`${routes[m].name} ${n}: ${kind} on side ${edge || 'before Base'}`, () => {
+      const { c } = make();
+      start(c);
+      for (let i = 0; i < m; i++) { play(c, [54, 64, 76][i]); next(c); }
+      const r = play(c, n);
+      expect(r.phase).toBe('shotFail');
+      if (edge) expect(r.failedEdge).toBe(edge);
+      expect(c.state.failure!.kind).toBe(kind);
+      if (n === 5) expect(c.state.collectedIds).toEqual(['Jatin']);
+    });
+  }
+
+  it('a too-long answer never gets a hint asking for more rope', () => {
+    for (const [m, n] of [[0, 55], [0, 63], [1, 70], [2, 77], [0, 100], [1, 999]] as const) {
+      const { c } = make();
+      start(c);
+      for (let i = 0; i < m; i++) { play(c, [54, 64, 76][i]); next(c); }
+      play(c, n);
+      const d = c.state.failure!.diagnosis;
+      expect(['hintLong', 'hintDotted']).toContain(d.hintKey);
+    }
+  });
+});
+
+describe('the script\'s messages for each typed number', () => {
+  const table: [number, number, string][] = [
+    [0, 38, 'hintBack'], [0, 49, 'hintPalm49'], [0, 63, 'hintDotted'], [0, 40, 'hintShort8'], [0, 60, 'hintLong'],
+    [1, 48, 'hintBack'], [1, 57, 'hintKite57'], [1, 50, 'hintKite50'], [1, 43, 'hintTwoMissing'], [1, 70, 'hintDotted'], [1, 30, 'hintShort7'], [1, 66, 'hintLong'],
+    [2, 55, 'hintBack'], [2, 71, 'hintTwin71'], [2, 69, 'hintTwin69'], [2, 64, 'hintTwoMissing'], [2, 20, 'hintShort8'], [2, 80, 'hintLong'],
+  ];
+  for (const [m, n, key] of table) {
+    it(`${routes[m].name} ${n} -> ${key}`, () => {
+      const { c } = make();
+      start(c);
+      for (let i = 0; i < m; i++) { play(c, [54, 64, 76][i]); next(c); }
+      play(c, n);
+      expect(c.state.failure!.diagnosis.hintKey).toBe(key);
+    });
+  }
+});
+
+describe('retry, help ladder and stars', () => {
+  it('fall -> boat -> hint on the map -> Try Again -> the same question, empty box, from the first side', () => {
+    const { c } = make();
+    start(c);
+    play(c, 49);
+    expect(c.state.phase).toBe('shotFail');
+    c.dispatch({ type: 'FAIL_DONE', token: c.state.token });
+    expect(c.state.phase).toBe('retry');
+    expect(c.state.failure!.level).toBe(1);
+    c.dispatch({ type: 'RETRY' });
+    expect(c.state.phase).toBe('plan');
+    expect(c.state.entered).toBe('');
+    expect(c.state.edgeIndex).toBe(0);
+    expect(c.state.collectedIds).toEqual([]);
+    expect(c.state.revealedEdges).toEqual([]);
+  });
+
+  it('help levels 1, 2, 3 after the first, second and third miss', () => {
+    const { c } = make();
+    start(c);
+    const levels: number[] = [];
+    for (const n of [49, 38, 63]) { play(c, n); levels.push(c.state.failure!.level); retry(c); }
+    expect(levels).toEqual([1, 2, 3]);
+  });
+
+  it('2x appears after the first rescue, stays through a retry, and is never on before', () => {
+    const { c } = make();
+    start(c);
+    expect(c.dispatch({ type: 'SPEED' })).toBe(false);
+    play(c, 49); // Jatin is rescued before the rope runs out on the way back
+    expect(c.state.speedUnlocked).toBe(true);
+    retry(c);
+    expect(c.state.speedUnlocked).toBe(true);
+    expect(c.dispatch({ type: 'SPEED' })).toBe(true);
+    expect(c.state.speed).toBe(2);
+    play(c, 54);
+    expect(c.state.speed).toBe(2);
+  });
+
+  it('stars: 3 first try, 2 second, 1 third or later', () => {
+    expect([0, 1, 2, 3, 7].map(starsFor)).toEqual([3, 2, 1, 1, 1]);
+  });
+
+  it('a 4 -> 54, 64, 76 run scores 8 out of 9', () => {
+    const { c } = make();
+    start(c);
+    play(c, 4); retry(c);
+    expect(play(c, 54).phase).toBe('success');
+    expect(c.state.earned).toBe(2);
+    next(c);
+    play(c, 64); next(c);
+    play(c, 76);
+    const total = Object.values(c.state.runStars).reduce((a, b) => a + b, 0);
+    expect(total).toBe(8);
+  });
+
+  it('Start again from pause: back to the question with an empty box, no extra miss', () => {
+    const { c } = make();
+    start(c);
+    enter(c, 54);
+    leg(c);
+    c.dispatch({ type: 'PAUSE' });
+    c.dispatch({ type: 'RESTART_MISSION' });
+    expect(c.state.phase).toBe('plan');
+    expect(c.state.misses).toBe(0);
+    expect(c.state.entered).toBe('');
   });
 
   it('a stale latch or a double fire never deducts twice', () => {
-    const c = h.c;
+    const { c } = make();
+    start(c);
     enter(c, 54);
     c.dispatch({ type: 'FIRE' });
     const tok = c.state.token;
     expect(c.dispatch({ type: 'FIRE' })).toBe(false);
     c.dispatch({ type: 'LATCH', token: tok });
-    expect(c.state.remaining).toBe(49);
     expect(c.dispatch({ type: 'LATCH', token: tok })).toBe(false);
-    c.dispatch({ type: 'SLIDE_DONE', token: tok }); // stale: the slide has its own token
-    expect(c.state.phase).toBe('slide');
-    c.dispatch({ type: 'SLIDE_DONE', token: c.state.token });
-    expect(c.state.collectedIds).toEqual(['Jatin']);
     expect(c.state.remaining).toBe(49);
   });
 
-  it('Fire is refused until the view has settled', () => {
-    const c = h.c;
-    for (const d of '54') c.dispatch({ type: 'KEY', digit: Number(d) });
-    c.dispatch({ type: 'LOAD' });
-    expect(c.dispatch({ type: 'FIRE' })).toBe(false);
-    c.settled();
-    expect(c.dispatch({ type: 'FIRE' })).toBe(true);
-  });
-
-  it('49 on Palm Ridge falls short on the return, counts one miss and keeps it across retries', () => {
-    const c = h.c;
-    enter(c, 49);
-    let phase: string = 'target';
-    while (phase === 'target') phase = leg(c);
-    expect(phase).toBe('shotFail');
-    expect(c.state.failure?.kind).toBe('short');
-    expect(c.state.failure?.shot?.gap).toBe(5);
-    expect(c.state.failure?.diagnosis?.hintKey).toBe('hintPalm49');
-    expect(c.state.misses).toBe(1);
-    c.dispatch({ type: 'ACK' });
-    expect(c.state.phase).toBe('retry');
-    c.dispatch({ type: 'RETRY' });
-    expect(c.state.phase).toBe('plan');
-    expect(c.state.misses).toBe(1);
-    expect(c.state.collectedIds).toEqual([]);
-    expect(c.state.revealedEdges).toEqual([]);
-    c.settled();
-    enter(c, 63);
-    while (phaseOf(c) === 'target') leg(c);
-    expect(c.state.failure?.kind).toBe('slack');
-    expect(c.state.failure?.shot?.excess).toBe(9);
-    expect(c.state.failure?.diagnosis?.hintKey).toBe('hintPalm63');
-    expect(c.state.failure?.level).toBe(2);
-    c.dispatch({ type: 'ACK' });
-    c.dispatch({ type: 'RETRY' });
-    c.settled();
-    enter(c, 54);
-    while (phaseOf(c) === 'target') leg(c);
-    expect(c.state.phase).toBe('success');
-    expect(c.state.earned).toBe(1);
-  });
-
-  it('hidden edges are revealed when their post is reached and restored to ? on retry', () => {
-    const c = h.c;
-    enter(c, 54);
-    for (let i = 0; i < 7; i++) leg(c);
-    expect(c.state.revealedEdges).toEqual([7]);
-  });
-
-  it('times out at exactly the mission deadline, not one millisecond before', () => {
-    const c = h.c;
-    const t = h.time;
-    enter(c, 54);
-    leg(c); // Jatin joins; the clock started at this first Fire
-    const r = routes[0];
-    t.advance(r.baseCutoff - 0.001);
-    c.tick();
-    expect(c.state.phase).toBe('target');
-    t.advance(0.001);
-    c.tick();
-    expect(c.state.phase).toBe('tideFail');
-    expect(c.state.failure?.kind).toBe('tideIsland');
-    expect(c.state.failure?.name).toBe('Karan');
-    expect(c.state.misses).toBe(0);
-    c.dispatch({ type: 'TIDE_DONE', token: c.state.token });
-    expect(c.state.phase).toBe('retry');
-  });
-
-  it('the one deadline: one millisecond before is safe, at and after time out', () => {
-    for (const r of routes) {
-      const idx = routes.indexOf(r);
-      for (let k = 0; k < 6; k++) {
-        for (const delta of [-0.001, 0, 0.001]) {
-          const hh = make();
-          const c = hh.c;
-          toPlan(c);
-          if (idx > 0) {
-            // jump straight to this mission through the recap replay path
-            (c as unknown as { s: GameState }).s = { ...c.state, phase: 'recap' };
-            c.dispatch({ type: 'REPLAY', missionIndex: idx });
-            finishSequences(c);
-          }
-          enter(c, r.perimeter);
-          // Fire once (the clock starts), then secure the first k divers, with no time passing.
-          leg(c);
-          while (c.state.collectedIds.length < k) leg(c);
-          if (c.state.phase !== 'target') continue;
-          const kind = c.urgent().kind;
-          hh.time.advance(r.baseCutoff + delta);
-          c.tick();
-          if (delta < 0) expect(c.state.phase).toBe('target');
-          else {
-            expect(c.state.phase).toBe('tideFail');
-            expect(c.state.failure?.kind).toBe(kind === 'base' ? 'tideBase' : 'tideIsland');
-          }
-        }
-      }
-    }
-  });
-
-  it('a shot started in time secures its post before the clock advances again', () => {
-    const c = h.c;
-    enter(c, 54);
-    leg(c);
-    const cut = routes[0].baseCutoff - 0.1;
-    h.time.advance(cut);
-    c.settled();
-    c.dispatch({ type: 'FIRE' });
-    h.time.advance(500); // travel: the clock is frozen
-    c.dispatch({ type: 'LATCH', token: c.state.token });
-    c.dispatch({ type: 'SLIDE_DONE', token: c.state.token });
-    expect(c.state.phase).toBe('target'); // landed safely, no timeout mid-leg
-    expect(c.state.edgeIndex).toBe(2);
-    expect(c.clock.elapsed()).toBeCloseTo(cut, 3);
-  });
-
-  it('pause freezes the clock and blocks input', () => {
-    const c = h.c;
+  it('pause blocks input; there is no timer anywhere', () => {
+    const { c, time } = make();
+    start(c);
     c.dispatch({ type: 'PAUSE' });
-    h.time.advance(1000);
-    c.tick();
-    expect(c.state.phase).toBe('plan');
-    expect(c.dispatch({ type: 'KEY', digit: 1 })).toBe(false);
+    expect(c.dispatch({ type: 'KEY', digit: 5 })).toBe(false);
     c.dispatch({ type: 'RESUME' });
-    expect(c.clock.elapsed()).toBeCloseTo(0);
-  });
-
-  it('gameplay time is identical at 1x and 2x', () => {
-    const run = (speed2: boolean) => {
-      const hh = make();
-      toPlan(hh.c);
-      if (speed2) hh.c.dispatch({ type: 'SPEED' });
-      enter(hh.c, 54);
-      for (let i = 0; i < 8; i++) { hh.time.advance(3); leg(hh.c); }
-      return hh.c.clock.elapsed();
-    };
-    expect(run(true)).toBeCloseTo(run(false));
-  });
-
-  it('a Base timeout after all five joined says the gate closed', () => {
-    const c = h.c;
-    enter(c, 54);
-    for (let i = 0; i < 7; i++) leg(c);
-    h.time.advance(165);
-    c.tick();
-    expect(c.state.failure?.kind).toBe('tideBase');
-  });
-
-  it('relaxed tide never times out and keeps stars intact', () => {
-    const c = h.c;
-    c.dispatch({ type: 'SETTINGS', patch: { relaxedTide: true } });
-    h.time.advance(10000);
+    time.advance(3600);
     c.tick();
     expect(c.state.phase).toBe('plan');
-    enter(c, 54);
-    while (phaseOf(c) === 'target') leg(c);
-    expect(c.state.earned).toBe(3);
+    const st = c.state as unknown as Record<string, unknown>;
+    expect(st.elapsedActive).toBeUndefined();
   });
+});
 
-  it('warns once at 20 s and pulses once at 8 s before the mission deadline', () => {
-    const c = h.c;
-    const cues: string[] = [];
-    c.onCue((q) => cues.push(q.type));
-    enter(c, 54);
-    leg(c);
-    h.time.advance(routes[0].baseCutoff - 20);
-    c.tick();
-    c.tick();
-    h.time.advance(12);
-    c.tick();
-    c.tick();
-    expect(cues.filter((x) => x === 'rising').length).toBe(1);
-    expect(cues.filter((x) => x === 'pulse').length).toBe(1);
+describe('the whole run', () => {
+  it('three missions, the ending and What you learnt', () => {
+    const { c } = make();
+    start(c);
+    expect(play(c, 54).phase).toBe('success');
+    c.dispatch({ type: 'NEXT' });
+    expect(c.state.phase).toBe('transition');
+    finishSequences(c);
+    expect(c.state.missionIndex).toBe(1);
+    expect(play(c, 64).phase).toBe('success');
+    c.dispatch({ type: 'NEXT' });
+    finishSequences(c);
+    expect(c.state.missionIndex).toBe(2);
+    expect(play(c, 76).phase).toBe('success');
+    expect(c.dispatch({ type: 'NEXT' })).toBe(false);
+    c.dispatch({ type: 'FINISH' });
+    expect(c.state.phase).toBe('finale');
+    c.dispatch({ type: 'FINALE_DONE', token: c.state.token });
+    expect(c.state.phase).toBe('recap');
+    expect(c.state.runStars).toEqual({ [routes[0].id]: 3, [routes[1].id]: 3, [routes[2].id]: 3 });
+    c.dispatch({ type: 'HOME' });
+    expect(c.state.phase).toBe('title');
+  });
+});
+
+describe('clock', () => {
+  it('counts only while wanted and unheld (holds only; no countdown)', () => {
+    const time = new FakeTime();
+    const k = new GameClock(time.now);
+    k.hold('paused', true);
+    expect(k.isHeld('paused')).toBe(true);
+    k.hold('paused', false);
+    expect(k.isHeld('paused')).toBe(false);
   });
 });
 
 describe('saves', () => {
-  it('a mid-flight reload restores the pre-shot snapshot and never duplicates a pickup', () => {
+  it('keeps settings and best results; v3 saves load quietly; junk is reset', () => {
     const store = memoryStore();
-    const a = make(store);
-    toPlan(a.c);
-    enter(a.c, 54);
-    leg(a.c); // Jatin secured
-    a.time.advance(4);
-    a.c.dispatch({ type: 'FIRE' });
-    a.c.dispatch({ type: 'LATCH', token: a.c.state.token }); // mid-slide: deducted in memory, then reload
-    const b = make(store);
-    expect(b.c.state.canContinue).toBe(true);
-    b.c.dispatch({ type: 'BOOTED' });
-    b.c.dispatch({ type: 'CONTINUE' });
-    expect(b.c.state.paused).toBe(true);
-    expect(b.c.state.phase).toBe('target');
-    expect(b.c.state.edgeIndex).toBe(1);
-    expect(b.c.state.remaining).toBe(49);
-    expect(b.c.state.collectedIds).toEqual(['Jatin']);
-    expect(b.c.clock.elapsed()).toBeCloseTo(4);
-    b.c.dispatch({ type: 'RESUME' });
-    b.c.settled();
-    while (phaseOf(b.c) === 'target') leg(b.c);
-    expect(b.c.state.phase).toBe('success');
-    expect(b.c.state.collectedIds).toEqual(['Jatin', 'Karan', 'Tarun', 'Aman', 'Rishi']);
+    const { c } = make(store);
+    start(c);
+    play(c, 54);
+    const file = JSON.parse(store.text as string);
+    expect(file.v).toBe(SAVE_VERSION);
+    expect(file.checkpoint).toBeUndefined();
+    expect(file.progress.best[routes[0].id].stars).toBe(3);
+    const v3 = JSON.stringify({ v: 3, settings: file.settings, progress: { best: {}, storySeen: true } });
+    expect(parseSave(v3, routes).corrupt).toBe(false);
+    expect(parseSave('{"v":99}', routes).corrupt).toBe(true);
+    expect(parseSave('not json', routes).corrupt).toBe(true);
   });
 
-  it('a failing shot is saved as a miss at the retry point, so a reload cannot erase it', () => {
-    const store = memoryStore();
-    const a = make(store);
-    toPlan(a.c);
-    enter(a.c, 38);
-    while (phaseOf(a.c) === 'target') leg(a.c);
-    const b = make(store);
-    b.c.dispatch({ type: 'BOOTED' });
-    b.c.dispatch({ type: 'CONTINUE' });
-    expect(b.c.state.phase).toBe('retry');
-    expect(b.c.state.misses).toBe(1);
-    expect(b.c.state.failure?.diagnosis?.hintKey).toBe('hintPalm38');
-  });
-
-  it('corrupt or stale saves are rejected safely', () => {
-    expect(parseSave('{not json', routes).corrupt).toBe(true);
-    expect(parseSave(JSON.stringify({ v: 1 }), routes).corrupt).toBe(true);
-    const bad = { v: SAVE_VERSION, settings: { sound: 'yes' }, progress: { best: { 'palm-ridge': { stars: 9, misses: 0 } } }, checkpoint: { missionIndex: 7 } };
-    const r = parseSave(JSON.stringify(bad), routes);
-    expect(r.corrupt).toBe(true);
-    expect(r.file.settings.sound).toBe(true);
-    expect(r.file.progress.best).toEqual({});
-    expect(r.file.checkpoint).toBeNull();
-    const tampered = { v: SAVE_VERSION, settings: {}, progress: {}, checkpoint: {
-      missionIndex: 0, mode: 'campaign', attemptId: 1, phase: 'target', edgeIndex: 2, entered: '', loaded: 54, remaining: 49,
-      collectedIds: ['Jatin'], elapsedActive: 3, misses: 0, revealedEdges: [], untimed: false, lastEntry: 54, failKind: null } };
-    expect(parseSave(JSON.stringify(tampered), routes).file.checkpoint).toBeNull();
-    const c = new GameController({ routes, teaching, store: memoryStore('garbage') });
-    expect(c.state.saveCorrupt).toBe(true);
-    expect(c.state.canContinue).toBe(false);
-  });
-});
-
-describe('scoring', () => {
-  it('stars are max(1, 3 - misses); best only improves; totals cap and count people once', () => {
-    expect([0, 1, 2, 3, 9].map(starsFor)).toEqual([3, 2, 1, 1, 1]);
-    let t = recordBest({}, 'palm-ridge', 2).table;
-    expect(t['palm-ridge'].stars).toBe(1);
-    t = recordBest(t, 'palm-ridge', 0).table;
-    expect(t['palm-ridge'].stars).toBe(3);
-    const again = recordBest(t, 'palm-ridge', 1);
-    expect(again.improved).toBe(false);
-    expect(again.table['palm-ridge'].stars).toBe(3);
-    const ids = routes.map((r) => r.id);
-    const full = { 'palm-ridge': { stars: 3, misses: 0 }, 'kite-point': { stars: 3, misses: 0 }, 'twin-steps': { stars: 3, misses: 0 } };
-    expect(totalStars(full, ids)).toBe(9);
-    expect(totalRescued(full, ids)).toBe(15);
-    expect(totalRescued(t, ids)).toBe(5);
-  });
-
-  it('replaying a mission cannot farm stars or people', () => {
-    const h = make();
-    toPlan(h.c);
-    enter(h.c, 54);
-    while (phaseOf(h.c) === 'target') leg(h.c);
-    const s = h.c.state;
-    (h.c as unknown as { s: GameState }).s = { ...s, phase: 'recap' };
-    h.c.dispatch({ type: 'REPLAY', missionIndex: 0 });
-    finishSequences(h.c);
-    enter(h.c, 60);
-    while (phaseOf(h.c) === 'target') leg(h.c);
-    h.c.dispatch({ type: 'ACK' });
-    h.c.dispatch({ type: 'RETRY' });
-    h.c.settled();
-    enter(h.c, 54);
-    while (phaseOf(h.c) === 'target') leg(h.c);
-    expect(h.c.state.progress.best['palm-ridge'].stars).toBe(3);
-    expect(totalRescued(h.c.state.progress.best, routes.map((r) => r.id))).toBe(5);
+  it('best results only improve', () => {
+    let t = recordBest({}, 'palm', 2).table;
+    t = recordBest(t, 'palm', 0).table;
+    t = recordBest(t, 'palm', 3).table;
+    expect(totalStars(t, ['palm'])).toBe(3);
   });
 });

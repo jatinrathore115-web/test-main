@@ -36,14 +36,17 @@ for (const [key, spec] of Object.entries(cast.lines)) {
   const s = typeof spec === 'string' ? { speaker: spec } : spec;
   const caption = en[key];
   if (typeof caption !== 'string') throw new Error(`cast line ${key} has no English text in locales.json`);
-  const voice = cast.speakers[s.speaker];
-  if (!voice) throw new Error(`cast line ${key}: unknown speaker ${s.speaker}`);
+  // `speakers` (several) mixes a crowd line, e.g. everyone's "Hooray!"
+  const names = s.speakers ?? [s.speaker];
+  const voices = names.map((n) => cast.speakers[n]);
+  if (voices.some((v) => !v)) throw new Error(`cast line ${key}: unknown speaker in ${names.join(', ')}`);
+  const voice = voices.join('+');
   const spoken = s.say ?? caption;
   const speed = s.speed ?? cast.speed ?? 1;
   const hash = createHash('md5').update(JSON.stringify([cast.model, cast.dtype, voice, speed, spoken, caption])).digest('hex').slice(0, 10);
   const file = join(OUT, `${key}.m4a`);
   if (!all && !only.length && timings[key]?.hash === hash && existsSync(file)) continue;
-  jobs.push({ key, voice, spoken, caption, speed, hash, file });
+  jobs.push({ key, voice, voices, spoken, caption, speed, hash, file });
 }
 if (!jobs.length) { console.log('VO: every line is up to date.'); process.exit(0); }
 
@@ -52,22 +55,46 @@ const { KokoroTTS } = await import(pathToFileURL(require.resolve('kokoro-js')).h
 console.log(`VO: loading ${cast.model} (${cast.dtype}) …`);
 const tts = await KokoroTTS.from_pretrained(cast.model, { dtype: cast.dtype, device: 'cpu' });
 mkdirSync(OUT, { recursive: true });
-const tmp = join(tmpdir(), `llr-vo-${process.pid}`);
+const tmp = join(process.env.VO_TMP || tmpdir(), `llr-vo-${process.pid}`);
+const winJobs = [];
 mkdirSync(tmp, { recursive: true });
 
 for (const j of jobs) {
-  const audio = await tts.generate(j.spoken, { voice: j.voice, speed: j.speed });
-  const sr = audio.sampling_rate;
-  let pcm = Float32Array.from(audio.audio);
+  let sr = 24000;
+  let pcm;
+  if (j.voices.length === 1) {
+    const audio = await tts.generate(j.spoken, { voice: j.voices[0], speed: j.speed });
+    sr = audio.sampling_rate;
+    pcm = Float32Array.from(audio.audio);
+  } else {
+    // a crowd: every voice says it, each a few milliseconds apart, summed
+    const parts = [];
+    for (const v of j.voices) {
+      const a = await tts.generate(j.spoken, { voice: v, speed: j.speed * (0.94 + 0.12 * Math.random()) });
+      sr = a.sampling_rate;
+      parts.push(trim(Float32Array.from(a.audio), sr));
+    }
+    const offs = parts.map((_, i) => Math.round(sr * 0.035 * i));
+    const len = Math.max(...parts.map((p, i) => p.length + offs[i]));
+    pcm = new Float32Array(len);
+    parts.forEach((p, i) => { for (let k = 0; k < p.length; k++) pcm[k + offs[i]] += p[k] / Math.sqrt(parts.length); });
+  }
   pcm = trim(pcm, sr);
   pcm = level(pcm);
   const wav = join(tmp, `${j.key}.wav`);
   writeFileSync(wav, wavBytes(pcm, sr));
-  encodeAac(wav, j.file);
+  if (process.platform === 'win32' && !process.env.VO_FFMPEG) winJobs.push({ wav, out: j.file });
+  else encodeAac(wav, j.file);
   const seconds = +(pcm.length / sr).toFixed(3);
   const words = wordStarts(pcm, sr, j.caption);
   timings[j.key] = { seconds, words, hash: j.hash, voice: j.voice };
   console.log(`  ${j.key.padEnd(16)} ${j.voice.padEnd(11)} ${seconds.toFixed(2)} s  “${j.caption}”`);
+}
+if (winJobs.length) {
+  // Windows without ffmpeg: one pass through Media Foundation's AAC encoder for every new line
+  const list = join(tmp, 'jobs.json');
+  writeFileSync(list, JSON.stringify(winJobs));
+  execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(HERE, 'transcode_win.ps1'), '-List', list], { stdio: 'inherit' });
 }
 rmSync(tmp, { recursive: true, force: true });
 const sorted = Object.fromEntries(Object.keys(timings).sort().map((k) => [k, timings[k]]));
@@ -77,7 +104,8 @@ console.log(`VO: ${jobs.length} line(s) recorded into assets/VO/en/. Now run: np
 // ---------------------------------------------------------------- audio helpers
 /**
  * AAC-LC at 48 kbps in an MP4 audio container: the one format every target browser decodes. macOS afconvert where
- * it exists; elsewhere ffmpeg (on the PATH, or named by the VO_FFMPEG environment variable).
+ * it exists; Windows' Media Foundation encoder (transcode_win.ps1) on Windows; elsewhere ffmpeg (on the PATH, or
+ * named by the VO_FFMPEG environment variable).
  */
 function encodeAac(wav, out) {
   if (process.platform === 'darwin' && !process.env.VO_FFMPEG) {

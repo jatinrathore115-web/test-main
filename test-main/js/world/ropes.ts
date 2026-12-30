@@ -214,6 +214,19 @@ export class Ropes {
     this.latch.rotation.z = 0.9 * loop; // the fixed-length latch hangs open
   }
 
+  /**
+   * Too long (game script p. 5): the rope reaches Base but hangs in a deep curve between the two rings. `deep`
+   * 0..1 lowers it from taut to `depth` metres at the middle (see sagPoint, which Sagar's slide follows).
+   */
+  setSag(ringA: THREE.Vector3, ringB: THREE.Vector3, depth: number, deep: number): void {
+    this.live.mesh.visible = true;
+    this.tail.mesh.visible = false;
+    this.live.set((u, out) => sagPoint(ringA, ringB, depth * deep, u, out));
+    this.hook.visible = true;
+    this.hook.position.copy(ringB);
+    this.latch.visible = false;
+  }
+
   hideLive(): void {
     this.live.mesh.visible = false;
     this.tail.mesh.visible = false;
@@ -228,4 +241,11 @@ export class Ropes {
     this.hookMat.dispose();
     this.group.removeFromParent();
   }
+}
+
+/** A point on a rope hanging `depth` metres below the chord at its middle (a parabola, close to a catenary). */
+export function sagPoint(a: THREE.Vector3, b: THREE.Vector3, depth: number, u: number, out = new THREE.Vector3()): THREE.Vector3 {
+  out.lerpVectors(a, b, u);
+  out.y -= 4 * depth * u * (1 - u);
+  return out;
 }

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import missions from '../../js/data/missions.json';
 import { buildRoute, type MissionData, RouteError, toWorld } from '../../js/game/route';
 import { planShot, rideProgress, rideSeconds, simulateRun, spanSag, flightSeconds } from '../../js/game/rope';
-import { diagnose, ladderLevel, relationText, relationValue, relationWorking, sumText, teachingFor } from '../../js/game/teaching';
+import { diagnose, helpLevel, relationText, relationValue, relationWorking, sumText, teachingFor } from '../../js/game/teaching';
 
 const data = missions as unknown as MissionData[];
 const routes = data.map(buildRoute);
@@ -35,13 +35,10 @@ describe('ordered edge arrays', () => {
       expect(r.edges.map((e) => e.number)).toEqual(r.edges.map((_, i) => i + 1));
     }
   });
-  it('pickups are five distinct people in route order; one mission clock per route', () => {
+  it('pickups are five distinct people in route order (the script\'s three teams)', () => {
     expect(palm.pickups.map((p) => p.name)).toEqual(['Jatin', 'Karan', 'Tarun', 'Aman', 'Rishi']);
     expect(kite.pickups.map((p) => p.name)).toEqual(['Nia', 'Leo', 'Zia', 'Ash', 'Mia']);
     expect(twin.pickups.map((p) => p.name)).toEqual(['Rio', 'Ira', 'Max', 'Ana', 'Tej']);
-    for (const r of routes) {
-      expect(r.baseCutoff).toBe(r.mission.missionSec);
-    }
   });
   it('outward normals point away from the interior', () => {
     // Palm Ridge edge 8 is the top (y = 11): its outward normal points north.
@@ -64,7 +61,6 @@ describe('validation', () => {
   it('rejects self-intersection', () => expect(bad({ points: [[16, 11], [16, 6], [12, 6], [12, 0], [3, 0], [3, 6], [20, 6], [0, 11]] })).toThrow(RouteError));
   it('rejects repeated names', () => expect(bad({ occupants: ['base', 'Jatin', 'relay', 'Jatin', 'Tarun', 'relay', 'Aman', 'Rishi'] })).toThrow(/unique/));
   it('rejects the wrong number of pickups', () => expect(bad({ occupants: ['base', 'Jatin', 'relay', 'relay', 'Tarun', 'relay', 'Aman', 'Rishi'] })).toThrow(/five/));
-  it('rejects a missing or non-positive mission clock', () => { expect(bad({ missionSec: 0 })).toThrow(/missionSec/); expect(bad({ missionSec: Number.NaN })).toThrow(/missionSec/); });
   it('rejects a guide that is an outside edge or not interior', () => {
     expect(bad({ guides: [[1, 2]] })).toThrow(/outside edge/);
     expect(bad({ guides: [[0, 3]] })).toThrow(RouteError);
@@ -168,28 +164,33 @@ describe('teaching', () => {
     expect(sumText(twin)).toBe('17 + 8 + ? + ? + 8 + 6 + 4 + 21');
     expect(sumText(twin, [], false)).toBe('17 + 8 + 5 + 7 + 8 + 6 + 4 + 21');
   });
-  it('matches the specific clues per mission', () => {
+  it('matches the script\'s message for each typed number', () => {
     const t = (id: string, n: number) => diagnose(routes.find((r) => r.id === id)!, teachingFor(id), n).hintKey;
+    expect(t('palm-ridge', 38)).toBe('hintBack');
     expect(t('palm-ridge', 49)).toBe('hintPalm49');
-    expect(t('palm-ridge', 38)).toBe('hintPalm38');
-    expect(t('palm-ridge', 63)).toBe('hintPalm63');
-    expect(t('palm-ridge', 72)).toBe('hintPalm72');
-    expect(t('kite-point', 60)).toBe('hintKite60');
-    expect(t('kite-point', 70)).toBe('hintKite70');
-    expect(t('twin-steps', 64)).toBe('hintTwin64');
-    expect(t('twin-steps', 55)).toBe('hintTwin55');
+    expect(t('palm-ridge', 63)).toBe('hintDotted');
+    expect(t('kite-point', 48)).toBe('hintBack');
+    expect(t('kite-point', 57)).toBe('hintKite57');
+    expect(t('kite-point', 50)).toBe('hintKite50');
+    expect(t('kite-point', 43)).toBe('hintTwoMissing');
+    expect(t('kite-point', 70)).toBe('hintDotted');
+    expect(t('twin-steps', 55)).toBe('hintBack');
+    expect(t('twin-steps', 71)).toBe('hintTwin71');
+    expect(t('twin-steps', 69)).toBe('hintTwin69');
+    expect(t('twin-steps', 64)).toBe('hintTwoMissing');
   });
-  it('falls back to loop, candidates, short and long checks', () => {
-    expect(diagnose(palm, teachingFor('palm-ridge'), 16).kind).toBe('oneEdge');
-    const cand = diagnose(palm, teachingFor('palm-ridge'), 50); // 54 - 4
-    expect(cand.kind).toBe('oneEdgeShort');
-    expect(cand.highlightEdges).toEqual([2]);
-    const six = diagnose(palm, teachingFor('palm-ridge'), 48); // 54 - 6: edges 3 and 5
-    expect(six.highlightEdges).toEqual([3, 5]);
-    expect(diagnose(palm, teachingFor('palm-ridge'), 20).kind).toBe('short');
-    expect(diagnose(palm, teachingFor('palm-ridge'), 99).kind).toBe('long');
+  it('any other short answer counts the sides; any other long answer never asks for more rope', () => {
+    expect(diagnose(palm, teachingFor('palm-ridge'), 20)).toMatchObject({ kind: 'short', hintKey: 'hintShort8' });
+    expect(diagnose(kite, teachingFor('kite-point'), 20)).toMatchObject({ kind: 'short', hintKey: 'hintShort7' });
+    expect(diagnose(twin, teachingFor('twin-steps'), 20)).toMatchObject({ kind: 'short', hintKey: 'hintShort8' });
+    for (const r of routes) {
+      const d = diagnose(r, teachingFor(r.id), r.perimeter + 7);
+      expect(d.kind).toBe('long');
+      expect(d.hintKey).toBe('hintLong');
+    }
+    expect(diagnose(palm, teachingFor('palm-ridge'), 0).kind).toBe('short');
   });
-  it('ladder levels', () => {
-    expect([0, 1, 2, 3, 7].map(ladderLevel)).toEqual([0, 1, 2, 3, 3]);
+  it('help levels', () => {
+    expect([0, 1, 2, 3, 7].map(helpLevel)).toEqual([0, 1, 2, 3, 3]);
   });
 });

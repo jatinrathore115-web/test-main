@@ -1,29 +1,31 @@
 // The director: renders controller state. It mounts the right screens, runs stage sequences with the transition
 // token they were started under, routes input (touch, mouse and keyboard share one action path), and holds the
 // clock for anything that blocks input: pause, hidden tabs, resizing, context loss and settling panels.
+//
+// It follows the game script: title -> story (7 shots) -> How to play -> meet the team -> the map and Sagar's clue
+// -> the question -> one FIRE per side -> (a fall, the boat, the hint, Try Again) -> result -> the Pilot's radio
+// -> ... -> the ending -> What you learnt.
 
 import { Audio } from './audio/audio';
 import type { GameController, GameEvent, GameState, Phase } from './game/controller';
 import type { Route } from './game/route';
 import type { Seq } from './game/sequence';
-import { secondsLeft, urgentFor } from './game/tide';
-import { totalStars } from './game/scoring';
 import { Captions, lineSeconds, type Line } from './ui/captions';
-import { cardLineKey, cardVoiceKey, failKey } from './game/script';
+import { failKey, rescueNowKey } from './game/script';
 import { Desk, postLabel, targetLabel } from './ui/desk';
 import { h, Scope } from './ui/dom';
 import { Hud } from './ui/hud';
+import { HowTo } from './ui/howto';
 import { isReduced, setReducedMotion } from './ui/motion';
-import { Dialogs, MissionCard, Practice, Recap, showToast, SkipButton, TitleScreen } from './ui/screens';
-import type { Stage, StageEnv, TideView } from './world/stage';
+import { Dialogs, LEARN_KEYS, Recap, SkipButton, TitleScreen } from './ui/screens';
+import { MISSION_SKY, type Stage, type StageEnv, type TideView } from './world/stage';
 
-const ACTIVE: Phase[] = ['intro', 'brief', 'practice', 'plan', 'target', 'flight', 'slide', 'shotFail', 'tideFail', 'retry', 'success', 'transition', 'finale'];
+const ACTIVE: Phase[] = ['intro', 'howto', 'brief', 'plan', 'target', 'flight', 'slide', 'shotFail', 'retry', 'success', 'transition', 'finale'];
 const SKIPPABLE: Phase[] = ['intro', 'transition', 'finale'];
 const SPEED_SCALED: Phase[] = ['flight', 'slide'];
 /** Cinematic phases that pause when the window loses focus. */
 const CINEMATIC: Phase[] = ['intro', 'brief', 'transition', 'finale'];
-/** How long the mission card stays up before moving on by itself (unpaused, visible time). */
-const CARD_SECONDS = 3.6;
+const SAGAR = 'spkSagar';
 
 export interface DirectorOptions {
   app: HTMLElement;
@@ -46,11 +48,8 @@ export class Director {
   private title: TitleScreen;
   private skip: SkipButton;
   private dialogs: Dialogs;
-  private practice: Practice | null = null;
-  private card: MissionCard | null = null;
+  private howto: HowTo | null = null;
   private voiceClip: HTMLAudioElement | null = null;
-  /** A practice line waiting for the current clip to end. */
-  private voiceNext: string | null = null;
   private recap: Recap | null = null;
   private world: Stage | null;
   private map: Stage;
@@ -59,10 +58,12 @@ export class Director {
   private seq: Seq | null = null;
   private seqPhase: Phase | null = null;
   private seqStage: Stage | null = null;
+  /** The boat scene after a fall: it can be tapped (or skipped) away. */
+  private howtoFrames = 0;
+  private boatSkippable = false;
   private lastFrame = 0;
   private raf = 0;
   private equation = '';
-  private lost: string[] = [];
   private resizeTimer = 0;
   private inputBlocked = false;
   private routeIndex = -1;
@@ -72,6 +73,7 @@ export class Director {
   private ctxLost = false;
   private muteSay = false;
   private ctxNote: HTMLElement | null = null;
+  private timers: number[] = [];
   /** For tests: frames rendered and sequences started. */
   readonly stats = { frames: 0, seqs: 0, toasts: 0 };
 
@@ -103,7 +105,6 @@ export class Director {
     this.hud = new Hud(o.ui, { dispatch, pause: () => this.pause(), openChart: () => this.openInspect() });
     this.title = new TitleScreen(o.ui, {
       start: () => this.startPressed(),
-      continue: () => { this.audio.unlock(); this.dispatch({ type: 'CONTINUE' }); },
       settings: () => this.openSettings(),
       sound: () => {
         this.audio.unlock();
@@ -116,15 +117,6 @@ export class Director {
     this.dialogs = new Dialogs(o.ui);
     this.map = o.makeMap(this.desk, this.env);
     this.ctrl.subscribe((s, prev, ev) => this.onState(s, prev, ev));
-    this.ctrl.onCue((c) => {
-      if (c.type === 'rising') {
-        const text = c.urgent.kind === 'base' ? T('risingBase') : T('risingAt', { name: c.urgent.name as string });
-        showToast(this.o.ui, text, true, 2.2);
-        this.stats.toasts++;
-        this.announce(text);
-        if (['target', 'flight', 'slide'].includes(this.ctrl.state.phase)) this.say({ speaker: 'spkBase', key: 'voRising' });
-      } else if (c.type === 'pulse') this.audio.play('tidePulse');
-    });
     this.bindInput();
     this.applySettings(this.ctrl.state.settings);
   }
@@ -132,7 +124,7 @@ export class Director {
   get stage(): Stage {
     // Map view, or reduced motion during the legs: the chart carries the action over a still overhead world.
     if (!this.world) return this.map;
-    const leg = ['target', 'flight', 'slide', 'shotFail'].includes(this.ctrl.state.phase);
+    const leg = ['target', 'flight', 'slide'].includes(this.ctrl.state.phase);
     return leg && isReduced() ? this.map : this.world;
   }
 
@@ -145,7 +137,7 @@ export class Director {
   }
 
   dispatch(ev: GameEvent): boolean {
-    if (this.inputBlocked && ['KEY', 'ERASE', 'CLEAR', 'LOAD', 'FIRE', 'READY', 'ACK', 'RETRY', 'RETRY_UNTIMED', 'NEXT', 'FINISH'].includes(ev.type)) return false;
+    if (this.inputBlocked && ['KEY', 'ERASE', 'CLEAR', 'LOAD', 'FIRE', 'RETRY', 'NEXT', 'FINISH', 'HOWTO_DONE'].includes(ev.type)) return false;
     return this.ctrl.dispatch(ev);
   }
 
@@ -180,49 +172,29 @@ export class Director {
       const k = this.seqPhase && SPEED_SCALED.includes(this.seqPhase) ? s.speed : 1;
       this.seq.update(dt * k);
     }
-    const tide = this.tideView();
-    this.world?.update(dt, s, tide);
-    if (this.map !== this.world) this.map.update(dt, s, tide);
+    const sky = this.skyView();
+    // How to play covers the 3D view with its own card: after a few frames the world holds its last picture, so a
+    // slow device spends every frame on the lesson's own timeline instead of drawing a scene nobody can see
+    this.howtoFrames = s.phase === 'howto' ? this.howtoFrames + 1 : 0;
+    if (this.howtoFrames < 20) this.world?.update(dt, s, sky);
+    if (this.map !== this.world) this.map.update(dt, s, sky);
     this.audio.tick();
-    this.refreshTimers(tide);
+    this.refreshPanels(dt);
   }
 
-  private tideView(): TideView {
+  /** The mission's fixed light and weather. No tide, no clock: nothing changes with thinking time. */
+  private skyView(): TideView {
     const s = this.ctrl.state, r = this.route;
-    const timed = this.ctrl.timed;
-    const elapsed = this.ctrl.clock.elapsed();
-    const manual = Math.min(1, s.edgeIndex / r.edges.length);
-    // One mission clock: every island's water rises together towards the one deadline (the tide comes in).
-    const k = timed ? Math.min(1, elapsed / r.baseCutoff) : manual * 0.9;
-    const flood = r.pickups.map(() => k * 0.85);
-    for (const name of this.lost) { const p = r.pickups.find((x) => x.name === name); if (p) flood[p.pickup as number] = 1; }
-    const day = k;
-    return { elapsed, flood, day, collected: s.collectedIds, lost: this.lost };
+    const sky = MISSION_SKY[Math.min(MISSION_SKY.length - 1, Math.max(0, s.missionIndex))];
+    return { flood: r.pickups.map(() => 0), day: sky.day, weather: sky.weather, collected: s.collectedIds, lost: [] };
   }
 
-  private refreshTimers(tide: TideView): void {
+  private refreshPanels(dt: number): void {
     const s = this.ctrl.state, r = this.route;
     if (!this.desk.visible && !this.hud.visible) return;
-    const timed = this.ctrl.timed;
-    let name: string | null = null, seconds: number | null = null, urgent = false;
-    const u = urgentFor(r, s.collectedIds);
-    // During the rescue: the next diver's name and the one mission clock (it starts at the first Fire). No clock
-    // when playing without a timer, and none on the planning screen.
-    if (['target', 'flight', 'slide'].includes(s.phase)) {
-      name = u.kind === 'base' ? T('hudNextBase') : T('hudNext', { name: u.name as string });
-      if (timed) {
-        seconds = secondsLeft(u.deadline, tide.elapsed);
-        urgent = s.started && seconds <= 20;
-      }
-    }
-    const note: string | null = null;
-    if (this.desk.visible) this.desk.setTimer(this.desk.mode === 'map' ? name : null, this.desk.mode === 'map' ? seconds : null, note, urgent);
-    if (this.hud.visible) {
-      const busy = s.phase !== 'target' || this.ctrl.clock.isHeld('settle');
-      const flood = timed && u.kind === 'pickup' ? tide.flood[u.index] : tide.day;
-      this.hud.update(r, s, { name: name ?? '', seconds, note, urgent, flood }, busy);
-    }
-    if (this.desk.mode === 'map') this.desk.updateMap(r, s, null, s.phase !== 'target' || this.ctrl.clock.isHeld('settle'));
+    const busy = s.phase !== 'target' || this.ctrl.clock.isHeld('settle');
+    if (this.hud.visible) this.hud.update(r, s, busy, s.paused ? 0 : dt);
+    if (this.desk.mode === 'map') this.desk.updateMap(r, s, this.equation || null, busy, s.paused ? 0 : dt);
     const marks = (this.mapMode ? this.map : this.world ?? this.map) as Stage & { riders?: () => import('./ui/chart').RiderMark[] };
     if (marks.riders) {
       const list = marks.riders();
@@ -232,29 +204,32 @@ export class Director {
   }
 
   // ------------------------------------------------------------------ sequences
-  private run(seq: Seq, phase: Phase, onEnd: (token: number) => void, stage: Stage = this.stage): void {
+  private run(seq: Seq, phase: Phase, onEnd: (token: number) => void, stage: Stage = this.stage, skippable = SKIPPABLE.includes(phase)): void {
     this.seq?.cancel();
     const token = this.ctrl.state.token;
     this.seq = seq;
     this.seqPhase = phase;
     this.seqStage = stage;
+    this.boatSkippable = phase === 'shotFail' && skippable;
     this.stats.seqs++;
     seq.onEnd(() => {
       // Lines from the skipped part are dropped; lines from whatever comes next play normally.
       this.muteSay = false;
-      if (this.seq === seq) { this.seq = null; this.seqPhase = null; }
+      if (this.seq === seq) { this.seq = null; this.seqPhase = null; this.boatSkippable = false; }
       if (this.ctrl.state.token === token) onEnd(token);
     });
-    if (SKIPPABLE.includes(phase)) this.skip.show(() => this.skipNow());
+    if (skippable) this.skip.show(() => this.skipNow());
     else this.skip.hide();
   }
 
   private skipNow(): void {
     const seq = this.seq;
-    if (!seq || !this.seqPhase || !SKIPPABLE.includes(this.seqPhase)) return;
+    if (!seq || !this.seqPhase) return;
+    if (!SKIPPABLE.includes(this.seqPhase) && !this.boatSkippable) return;
     this.captions.clear();
     this.audio.loop('engine', false);
     this.audio.loop('wind', false);
+    this.audio.loop('boat', false);
     this.muteSay = true;
     seq.skip();
     this.muteSay = false;
@@ -264,7 +239,19 @@ export class Director {
     this.seq?.cancel();
     this.seq = null;
     this.seqPhase = null;
+    this.boatSkippable = false;
     this.skip.hide();
+  }
+
+  /** A timeout that only fires while this state token is current (cleared on every screen change). */
+  private later(ms: number, fn: () => void): void {
+    const tok = this.ctrl.state.token;
+    this.timers.push(window.setTimeout(() => { if (this.ctrl.state.token === tok) fn(); }, ms));
+  }
+
+  private clearTimers(): void {
+    for (const t of this.timers) clearTimeout(t);
+    this.timers = [];
   }
 
   // ------------------------------------------------------------------ state changes
@@ -294,123 +281,99 @@ export class Director {
     if (s.speed !== prev.speed) this.audio.play('uiTap');
   }
 
+  private setEquation(text: string): void {
+    this.equation = text;
+    this.hud.setEquation(text);
+  }
+
   private enter(s: Readonly<GameState>, prev: Readonly<GameState>, ev: GameEvent | { type: 'TICK' }): void {
     const phase = s.phase;
     const keepSeq = (prev.phase === 'flight' && phase === 'slide');
     if (!keepSeq) this.cancelSeq();
+    this.clearTimers();
     // A new screen stops the last one's lines (cinematic and gameplay lines carry on through the shot and slide).
-    if (['title', 'retry', 'recap', 'transition', 'intro', 'brief', 'practice', 'finale'].includes(phase)) this.captions.clear();
-    if (phase !== 'practice') { this.practice?.dispose(); this.practice = null; }
-    if (phase !== 'brief') { this.card?.dispose(); this.card = null; }
+    if (['title', 'howto', 'retry', 'recap', 'transition', 'intro', 'brief', 'finale', 'plan'].includes(phase)) this.captions.clear();
+    if (phase !== 'howto') { this.howto?.dispose(); this.howto = null; }
     this.stopVoice();
     if (phase !== 'recap') { this.recap?.dispose(); this.recap = null; }
     if (phase !== 'title') this.title.hide();
-    // map view: its still pictures belong to the home screen and the story only
-    if (phase !== 'title' && phase !== 'intro') this.map.backdrop?.(null);
+    // map view: its still pictures belong to the home screen, the story and the boat only
+    if (!['title', 'intro', 'brief', 'shotFail'].includes(phase)) this.map.backdrop?.(null);
+    // the subtraction belongs to one try of one mission
+    if (!['target', 'flight', 'slide', 'shotFail'].includes(phase)) this.setEquation('');
     const r = this.route;
-    const tok = s.token;
     const disp = (e: GameEvent) => this.ctrl.dispatch(e);
     this.o.app.dataset.phase = phase;
-    const inMission = !['boot', 'title', 'recap', 'finale', 'intro', 'practice'].includes(phase);
+    const inMission = ['plan', 'target', 'flight', 'slide', 'shotFail', 'retry', 'success'].includes(phase);
     if (!inMission) this.hud.hide();
 
     switch (phase) {
       case 'title': {
         this.desk.hide();
         this.audio.stopAll();
-        // the home scene is built from a real mission's islands (the one a returning player continues)
-        if (this.routeIndex < 0) this.setMission(s.continueMission ?? 0);
+        // the home scene is built from Mission 1's islands
+        if (this.routeIndex !== 0) this.setMission(0);
         this.world?.titleView();
         this.map.titleView();
         // without the 3D scene, the home screen shows a still picture of it
         if (!this.world) this.map.backdrop?.('home');
-        this.lost = [];
-        const ids = this.ctrl.routes.map((x) => x.id);
-        this.title.show({
-          canContinue: s.canContinue, mission: s.continueMission, stars: totalStars(s.progress.best, ids), of: ids.length * 3,
-          sound: s.settings.sound, notice: this.titleNotice,
-        });
+        this.title.show({ sound: s.settings.sound, notice: this.titleNotice });
         this.titleNotice = null;
         break;
       }
       case 'intro': {
         this.desk.hide();
-        this.lost = [];
         this.stage.resetAttempt(s);
         this.audio.setMusic('off');
         this.run(this.stage.introSeq(), 'intro', (t) => disp({ type: 'INTRO_DONE', token: t }));
         break;
       }
-      case 'brief': {
-        // The mission card: "Mission N", its name, one line, the five divers. Lights come on over each diver's
-        // island behind it; it moves on by itself after a few seconds, or at a tap. No clock, chart or keypad.
+      case 'howto': {
+        // S09/S10 on every new game, Play Again included. It waits for "Let's Rescue!".
         this.desk.hide();
-        if (prev.phase !== 'intro') { this.lost = []; this.stage.resetAttempt(s); }
-        this.audio.setMusic('play');
-        const lineKey = cardLineKey(s.missionIndex, this.ctrl.routes.length);
-        const go = () => { if (this.ctrl.state.token === tok && this.ctrl.state.phase === 'brief' && !this.ctrl.state.paused) { this.seq?.skip(); disp({ type: 'BRIEF_DONE', token: tok }); } };
-        this.card = new MissionCard(this.o.ui, { index: s.missionIndex, name: r.name, lineKey, divers: r.pickups.map((p) => p.name as string), onTap: go, onPause: () => this.pause() });
-        this.announce(T('cardA11y', { mission: T('missionNo', { n: s.missionIndex + 1 }), line: T(lineKey) }));
-        const voKey = cardVoiceKey(this.ctrl.teaching[s.missionIndex].theme);
-        this.voice(voKey);
-        this.run(this.stage.briefSeq(), 'brief', () => undefined);
-        // Count only unpaused, visible time: an event sent while paused would be dropped and leave the card stuck.
-        // 3.6 s, or long enough for the spoken line to finish (never past 4.5 s). Under reduced motion the card is a
-        // still picture that waits for the child's tap (or Enter).
-        if (isReduced()) break;
-        const spoken = this.ctrl.state.settings.sound && I18n.voice(voKey) ? lineSeconds(voKey) + 0.35 : 0;
-        const hold = Math.min(4.5, Math.max(CARD_SECONDS, spoken)) * 1000;
-        let waited = 0;
-        let last = performance.now();
-        const tick = () => {
-          if (this.ctrl.state.token !== tok || this.ctrl.state.phase !== 'brief') return;
-          const now = performance.now();
-          if (!this.ctrl.state.paused && document.visibilityState === 'visible') waited += now - last;
-          last = now;
-          this.card?.setProgress(waited / hold);
-          if (waited >= hold) go();
-          else setTimeout(tick, 50);
-        };
-        setTimeout(tick, 50);
+        this.audio.setMusic('calc');
+        this.howto = new HowTo(this.o.ui, {
+          say: (key) => this.say({ speaker: SAGAR, key, quiet: true }, true),
+          sfx: (name, opts) => this.audio.play(name, opts),
+          done: () => this.dispatch({ type: 'HOWTO_DONE' }),
+        });
         break;
       }
-      case 'practice': {
+      case 'brief': {
+        // Meet the team: the camera visits each diver (flare, "Help!", name tag), then rises to the map.
         this.desk.hide();
-        this.practice = new Practice(this.o.ui, () => disp({ type: 'PRACTICE_DONE' }), (n) => this.audio.play(n), (key) => this.voice(key, true));
+        this.stage.resetAttempt(s);
+        this.map.resetAttempt(s);
+        this.audio.setMusic('play');
+        // map view: a designed picture of the team waving their flares (never a caption on an empty background)
+        if (!this.world) this.map.backdrop?.('shot5');
+        const stage = this.world ?? this.map;
+        this.run(stage.briefSeq(), 'brief', (t) => disp({ type: 'BRIEF_DONE', token: t }), stage);
         break;
       }
       case 'plan': {
         this.hud.hide();
-        if (prev.phase === 'retry' || prev.phase === 'title') { this.lost = []; this.stage.resetAttempt(s); this.map.resetAttempt(s); }
+        if (prev.phase === 'retry' || prev.phase === 'title') { this.stage.resetAttempt(s); this.map.resetAttempt(s); }
         this.audio.setMusic('calc');
-        this.equation = '';
-        this.hud.setEquation('');
-        // From the mission card (desk hidden): the islands become the chart, then the question and the keypad.
+        // From the team (desk hidden): the islands become the map (unknown sides show ?), then the question.
         this.showDesk('plan', s, !this.desk.visible);
-        // the question is on the chart; its voice plays without a second copy in a caption box
-        this.voice('planQuestion');
+        const t = this.ctrl.teaching[s.missionIndex];
+        // Sagar's clue on the map, once per mission (a retry goes straight to the question).
+        if (prev.phase === 'brief') this.later(isReduced() ? 200 : 1300, () => this.say({ speaker: SAGAR, key: t.clueKey }));
+        // the question is on screen: its voice plays with no caption box repeating it
+        this.later(prev.phase === 'brief' ? (isReduced() ? 260 : 1400) : 400, () => this.say({ speaker: SAGAR, key: 'planQuestion', quiet: true }));
         break;
       }
       case 'target': {
-        const call = this.nameCall(s);
         if (prev.phase === 'plan') {
-          // the plan's lines give way to the shot (the diver's name first, then the first-shot coaching)
-          if (s.edgeIndex === 0 && s.missionIndex === 0 && !this.firedOnce) {
-            if (call) this.say(call, true);
-            this.say({ speaker: 'spkBase', key: 'voFireFirst' }, !call);
-          } else {
-            this.captions.clear();
-            if (call) this.say(call);
-          }
+          this.captions.clear();
           this.audio.play('spoolWind');
           this.audio.play('pinLock');
           this.announce(T('a11yLoaded', { n: s.loaded, target: targetLabel(r, s.edgeIndex) }));
         }
         if (prev.phase === 'slide') this.afterLeg(s, prev);
-        if (prev.phase === 'slide' && r.edges[s.edgeIndex].to === 0) this.say({ speaker: 'spkBase', key: 'voLastLeg' });
-        // after the last diver's line (queued, never over it), the Lighthouse calls out who to reach next
-        if (call && (prev.phase === 'slide' || prev.phase === 'title')) this.say(call);
-        if (prev.phase === 'title') { this.stage.restoreProgress(s); this.map.restoreProgress(s); }
+        // Before each side: "Let's rescue [name] now!", "No one is here…", or "Everyone is with me…"
+        this.say(this.legLine(s));
         this.audio.setMusic('play');
         const stage = this.stage;
         if (this.mapMode) {
@@ -428,20 +391,19 @@ export class Director {
         break;
       }
       case 'flight': {
-        this.firedOnce = true;
         const shot = s.shot!;
         const stage = this.stage;
         this.run(stage.flightSeq(s, shot,
-          () => disp({ type: 'LATCH', token: tok }),
-          () => disp({ type: 'FLIGHT_FAILED', token: tok })), 'flight', () => undefined, stage);
+          () => disp({ type: 'LATCH', token: s.token }),
+          () => disp({ type: 'FLIGHT_FAILED', token: s.token })), 'flight', () => undefined, stage);
         break;
       }
       case 'slide': {
         const shot = prev.shot ?? s.shot;
         if (!shot) break;
         const before = shot.before, after = s.remaining;
-        this.equation = `${before} − ${shot.required} = ${after} ${T('units')}`;
-        this.hud.setEquation(this.equation);
+        // "Rope left" drops and the full subtraction shows, e.g. 54 − 5 = 49 km
+        this.setEquation(`${before} − ${shot.required} = ${after} ${T('km')}`);
         if (this.desk.mode === 'map') this.desk.updateMap(r, s, this.equation, true);
         this.announce(T('a11yLatched', { a: before, b: shot.required, c: after }));
         if (s.revealedEdges.length !== prev.revealedEdges.length) { this.desk.describe(s.revealedEdges); this.audio.play('reveal'); }
@@ -453,29 +415,18 @@ export class Director {
         break;
       }
       case 'shotFail': {
+        // The rope shows the mistake: the fall (Rope left 0 km in red when it ran out), the splash, then the boat.
         const shot = s.shot!;
-        this.hud.hide();
-        const stage = this.stage;
-        this.audio.play('failMech');
-        this.say({ speaker: 'spkBase', key: failKey(shot.outcome) }, true);
-        this.run(stage.shotFailSeq(s, shot), 'shotFail', () => {
-          this.showDesk('fail', this.ctrl.state);
-          this.desk.chart.showFail(shot);
-          // the check-style hint: its words are on the card, so it is spoken with no caption box repeating them
-          const d = this.ctrl.state.failure?.diagnosis;
-          if (d) this.voice(d.hintKey);
-        }, stage);
-        break;
-      }
-      case 'tideFail': {
-        this.hud.hide();
-        this.desk.hide();
-        const f = s.failure!;
-        if (f.kind === 'tideIsland' && f.name) this.lost = [...this.lost, f.name];
-        this.audio.play(f.kind === 'tideBase' ? 'gateShut' : 'tideRush');
-        this.announce(f.kind === 'tideBase' ? T('gateClosed') : T('tideReached', { name: f.name ?? '' }));
-        this.say({ speaker: 'spkBase', key: f.kind === 'tideBase' ? 'voGateLost' : 'voTideLost' }, true);
-        this.run(this.world ? this.world.tideFailSeq(s, f) : this.map.tideFailSeq(s, f), 'tideFail', (t) => disp({ type: 'TIDE_DONE', token: t }), this.world ?? this.map);
+        const stage = this.world ?? this.map;
+        this.setEquation(''); // the last subtraction belongs to the previous side: this FIRE did not land
+        if (this.mapMode && this.desk.mode === 'map') this.desk.updateMap(r, s, this.equation || null, true);
+        this.say({ speaker: SAGAR, key: failKey(shot.outcome) }, true);
+        this.run(stage.shotFailSeq(s, shot), 'shotFail', (tok) => {
+          if (this.ctrl.state.token !== tok) return;
+          this.hud.hide();
+          if (this.desk.mode === 'map') this.desk.hide();
+          this.run(stage.boatSeq(this.ctrl.state, shot), 'shotFail', (t2) => disp({ type: 'FAIL_DONE', token: t2 }), stage, true);
+        }, stage, false);
         break;
       }
       case 'retry': {
@@ -486,21 +437,14 @@ export class Director {
         const chart = this.desk.chart;
         chart.clearMarks();
         if (f?.shot) chart.showFail(f.shot);
-        if (f?.diagnosis) {
-          if (f.diagnosis.highlightEdges.length) chart.highlight(f.diagnosis.highlightEdges);
-          if (f.level === 2 || f.diagnosis.showLoop) chart.trace();
-          if (f.level === 2) this.voice('traceNote'); // on the card too: voice only
-        }
-        if (f && (f.kind === 'tideIsland' || f.kind === 'tideBase')) {
-          chart.setProgress({ revealed: [], done: 0, safe: [], flooded: f.name ? [f.name] : [], next: null });
-        }
+        // the message is on the map: Sagar reads it with no caption box repeating it
+        if (f) this.later(450, () => this.say({ speaker: SAGAR, key: f.diagnosis.hintKey, quiet: true }));
         break;
       }
       case 'success': {
         this.hud.hide();
         this.audio.play('returnCadence');
         this.announce(T('a11yHome'));
-        this.say({ speaker: 'spkBase', key: 'voHome' }, true);
         this.audio.setMusic('play');
         const stage = this.world ?? this.map;
         this.run(stage.successSeq(s), 'success', () => {
@@ -511,7 +455,6 @@ export class Director {
       }
       case 'transition': {
         this.desk.hide();
-        this.lost = [];
         this.stage.resetAttempt(s);
         this.run(this.stage.transitionSeq(s.missionIndex, s.mode === 'replay'), 'transition', (t) => disp({ type: 'TRANSITION_DONE', token: t }));
         break;
@@ -525,12 +468,18 @@ export class Director {
       case 'recap': {
         this.desk.hide();
         this.audio.setMusic('title');
-        this.say({ speaker: 'spkBase', key: 'voRecap' }, true);
-        this.recap = new Recap(this.o.ui, this.ctrl.routes, this.ctrl.teaching, s.progress.best, {
-          replay: (i) => disp({ type: 'REPLAY', missionIndex: i }),
-          playAgain: () => this.confirmNewRun(() => disp({ type: 'PLAY_AGAIN' })),
+        const recap = new Recap(this.o.ui, this.ctrl.routes, s.runStars, {
+          playAgain: () => disp({ type: 'PLAY_AGAIN' }),
           home: () => disp({ type: 'HOME' }),
         });
+        this.recap = recap;
+        // Sagar reads the three lines, each lit while he says it.
+        let at = 700;
+        LEARN_KEYS.forEach((key, i) => {
+          this.later(at, () => { recap.lightLine(i); this.say({ speaker: SAGAR, key, quiet: true }); });
+          at += (lineSeconds(key) + 0.45) * 1000;
+        });
+        this.later(at, () => recap.lightLine(-1));
         break;
       }
       default:
@@ -539,27 +488,36 @@ export class Director {
     void ev;
   }
 
-  /** After a leg lands: one rescue, once, and the "[Name] joined!" note. */
+  /** The line before a side: the next diver's name, an empty island, or the way back to Base. */
+  private legLine(s: Readonly<GameState>): Line {
+    const r = this.route;
+    const post = r.posts[r.edges[s.edgeIndex].to];
+    if (post.kind === 'base') return { speaker: SAGAR, key: 'backToBase' };
+    if (post.kind === 'relay' || !post.name) return { speaker: SAGAR, key: 'emptyPost' };
+    return { speaker: SAGAR, key: rescueNowKey(post.name) };
+  }
+
+  /** After a leg lands: the rescue, once (its "Yay!" line plays on the slide), and the portraits. */
   private afterLeg(s: Readonly<GameState>, prev: Readonly<GameState>): void {
     const r = this.route;
     if (s.joined) {
-      showToast(this.o.ui, T('joined', { name: s.joined }));
-      this.stats.toasts++;
       this.audio.play('joinNote');
       this.announce(T('a11yJoined', { name: s.joined, n: s.collectedIds.length }));
     } else {
       const reached = r.posts[r.edges[prev.edgeIndex].to];
-      // the spoken caption says it; no second copy in a toast
-      if (reached.kind === 'relay') { this.announce(T('a11yRelay')); this.say({ speaker: 'spkBase', key: 'relayTurn' }); }
+      if (reached.kind === 'relay') this.announce(T('a11yRelay'));
     }
     this.syncChartProgress(s);
   }
 
   private syncChartProgress(s: Readonly<GameState>): void {
     const r = this.route;
+    // After the third miss the missing sides are worked out on the map (the player still adds the total).
+    const worked = (s.failure?.level ?? 0) >= 3 && ['plan', 'retry'].includes(s.phase);
+    const revealed = worked ? r.edges.filter((e) => e.hidden).map((e) => e.number) : s.revealedEdges;
     const p = {
-      revealed: s.revealedEdges, done: s.phase === 'success' ? r.edges.length : s.edgeIndex, safe: s.collectedIds,
-      flooded: this.lost, next: s.phase === 'target' ? r.edges[s.edgeIndex].to : null,
+      revealed, done: s.phase === 'success' ? r.edges.length : s.edgeIndex, safe: s.collectedIds,
+      flooded: [], next: s.phase === 'target' ? r.edges[s.edgeIndex].to : null,
     };
     this.desk.chart.setProgress(p);
     this.hud.mini.setProgress(p);
@@ -568,7 +526,7 @@ export class Director {
   private showDesk(mode: Parameters<Desk['setMode']>[0], s: Readonly<GameState>, reveal = false): void {
     const wasHidden = !this.desk.visible;
     this.desk.show();
-    if (mode === 'plan' || (mode === 'retry' && s.failure?.kind !== 'tideIsland')) this.desk.chart.clearMarks();
+    if (mode === 'plan' || mode === 'retry') this.desk.chart.clearMarks();
     this.syncChartProgress(s);
     this.desk.describe(s.revealedEdges);
     this.desk.setMode(mode, s, reveal);
@@ -606,48 +564,11 @@ export class Director {
     this.captions.say(line, undefined, interrupt);
   }
 
-  /**
-   * A line whose words are already on screen (the mission card, the practice instruction, the planning question):
-   * its recorded voice plays when there is one, with no caption box repeating the text.
-   */
-  private voice(key: string, afterCurrent = false): void {
-    // Practice lines wait for the one still being spoken instead of cutting it off (only the newest one waits).
-    const cur = this.voiceClip;
-    if (afterCurrent && cur && !cur.paused && !cur.ended) {
-      this.voiceNext = key;
-      cur.addEventListener('ended', () => {
-        if (this.voiceClip === cur && this.voiceNext === key) { this.voiceNext = null; this.voice(key); }
-      }, { once: true });
-      return;
-    }
-    this.stopVoice();
-    if (this.muteSay || !this.ctrl.state.settings.sound || !I18n.voice(key)) return;
-    const a = I18n.say(key);
-    if (!a) return;
-    a.volume = this.audio.speechVolume();
-    this.voiceClip = a;
-  }
-
   private stopVoice(): void {
-    this.voiceNext = null;
     if (!this.voiceClip) return;
     try { this.voiceClip.pause(); } catch { /* already stopped */ }
     this.voiceClip = null;
   }
-
-  /**
-   * The Lighthouse calling the diver this rope must reach ("Reach Tarun!"), so players hear each name as well as
-   * read it. Voice only (the name is on the HUD); none for a relay or Base, with sound off, or without a recording.
-   */
-  private nameCall(s: Readonly<GameState>): Line | null {
-    const post = this.route.posts[this.route.edges[s.edgeIndex].to];
-    if (post.kind !== 'diver' || !post.name || !this.ctrl.state.settings.sound) return null;
-    const key = `call${post.name}`;
-    return I18n.voice(key) ? { speaker: 'spkBase', key, quiet: true } : null;
-  }
-
-  /** Whether the player has fired a rope yet this run (the first shot is coached). */
-  private firedOnce = false;
 
   announce(text: string): void {
     const el = this.o.live;
@@ -656,25 +577,16 @@ export class Director {
   }
 
   // ------------------------------------------------------------------ title, pause, settings
+  /** START always begins a new game with the full opening. */
   private startPressed(): void {
     this.audio.unlock();
-    this.confirmNewRun(() => this.dispatch({ type: 'START' }));
-  }
-
-  private confirmNewRun(go: () => void): void {
-    if (!this.ctrl.state.canContinue && this.ctrl.state.phase !== 'recap') { go(); return; }
-    if (this.ctrl.state.phase === 'recap') { go(); return; }
-    this.dialogs.confirm('confirmNewTitle', 'confirmNewBody', 'btnStartOver', () => { this.dialogs.close(); go(); }, () => this.dialogs.close());
+    this.dispatch({ type: 'START' });
   }
 
   private openSettings(): void {
     this.dialogs.showSettings(this.ctrl.state.settings, {
       close: () => { this.dialogs.close(); this.title.setSound(this.ctrl.state.settings.sound); },
       change: (patch) => this.dispatch({ type: 'SETTINGS', patch }),
-      // the opening story plays only the first time; it can be watched again from here
-      watchStory: this.ctrl.state.phase === 'title' ? () => { this.dialogs.close(); this.audio.unlock(); this.dispatch({ type: 'WATCH_STORY' }); } : undefined,
-      // the home screen has one Start button; replacing saved progress is here, behind a confirmation
-      startOver: this.ctrl.state.phase === 'title' && this.ctrl.state.canContinue ? () => { this.audio.unlock(); this.confirmNewRun(() => this.dispatch({ type: 'START' })); } : undefined,
     });
   }
 
@@ -687,20 +599,20 @@ export class Director {
   private onPause(paused: boolean): void {
     this.audio.pause(paused);
     this.captions.pauseAudio(paused);
+    this.howto?.pause(paused);
     if (this.voiceClip) { if (paused) this.voiceClip.pause(); else void this.voiceClip.play().catch(() => undefined); }
     if (paused) {
       const s = this.ctrl.state;
       this.dialogs.showPause(s.settings, {
-        canRestart: !['intro', 'brief', 'practice', 'finale', 'recap'].includes(s.phase),
+        canRestart: ['plan', 'target', 'flight', 'slide', 'shotFail', 'retry'].includes(s.phase),
         resume: () => this.resume(),
         restart: () => this.dialogs.confirm('confirmRestartTitle', 'confirmRestartBody', 'btnRestartConfirm', () => {
           this.dialogs.close();
-          this.lost = [];
           this.dispatch({ type: 'RESTART_MISSION' });
           this.ctrl.dispatch({ type: 'RESUME' });
         }, () => this.onPause(true)),
         home: () => {
-          const active = ['plan', 'target', 'flight', 'slide'].includes(this.ctrl.state.phase);
+          const active = ['plan', 'target', 'flight', 'slide', 'shotFail', 'retry'].includes(this.ctrl.state.phase);
           const go = () => { this.dialogs.close(); this.ctrl.dispatch({ type: 'HOME' }); };
           if (active) this.dialogs.confirm('confirmHomeTitle', 'confirmHomeBody', 'btnLeave', go, () => this.onPause(true));
           else go();
@@ -747,10 +659,7 @@ export class Director {
     this.scope.on(document, 'visibilitychange', () => {
       const hidden = document.visibilityState === 'hidden';
       this.ctrl.hold('hidden', hidden);
-      if (hidden) {
-        this.ctrl.saveClock();
-        if (['plan', 'target', 'flight', 'slide', 'intro', 'brief', 'transition', 'finale'].includes(this.ctrl.state.phase)) this.pause();
-      }
+      if (hidden && ['plan', 'target', 'flight', 'slide', 'shotFail', 'intro', 'howto', 'brief', 'transition', 'finale'].includes(this.ctrl.state.phase)) this.pause();
     });
     // A cinematic waits for the player: leaving the window pauses the story, the card and the cut-scenes.
     this.scope.on(window, 'blur', () => {
@@ -769,12 +678,13 @@ export class Director {
         this.ctrl.hold('resize', false);
       }, 320);
     };
-    // Closing or reloading the page keeps the tide where it was.
-    this.scope.on(window, 'pagehide', () => this.ctrl.saveClock());
     this.scope.on(window, 'resize', onResize);
     this.scope.on(window, 'orientationchange', onResize);
-    // Background canvas clicks do nothing (no tap-through into the world).
-    this.scope.on(this.o.app.querySelector('#world') as HTMLElement, 'pointerdown', (e) => e.preventDefault());
+    // Background canvas clicks do nothing (no tap-through into the world), except that a tap skips the boat scene.
+    this.scope.on(this.o.app.querySelector('#world') as HTMLElement, 'pointerdown', (e) => {
+      e.preventDefault();
+      if (this.boatSkippable && !this.ctrl.state.paused) this.skipNow();
+    });
   }
 
   private onKey(e: KeyboardEvent): void {
@@ -794,11 +704,7 @@ export class Director {
     const active = document.activeElement as HTMLElement | null;
     const onButton = !!active && (active.tagName === 'BUTTON' || active.getAttribute('role') === 'button' || active.tagName === 'INPUT');
     const digit = /^[0-9]$/.test(e.key) ? Number(e.key) : null;
-    if (s.phase === 'practice') {
-      if (this.practice?.onKey(e, onButton)) e.preventDefault();
-      return;
-    }
-    if (s.phase === 'brief' && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); this.card?.el.dispatchEvent(new Event('pointerdown')); return; }
+    if (this.boatSkippable && (e.key === 'Enter' || e.key === ' ') && !onButton) { e.preventDefault(); this.skipNow(); return; }
     if (s.phase === 'plan' && this.desk.revealing) { this.desk.finishReveal(); if (digit === null) { e.preventDefault(); return; } }
     if (s.phase === 'plan') {
       if (digit !== null) { e.preventDefault(); this.dispatch({ type: 'KEY', digit }); return; }
@@ -840,8 +746,9 @@ export class Director {
     this.desk.dispose();
     this.hud.dispose();
     this.dialogs.dispose();
-    this.practice?.dispose();
+    this.howto?.dispose();
     this.recap?.dispose();
+    this.clearTimers();
   }
 
   /** The tiny DOM element used for world-anchored labels. */
@@ -853,7 +760,7 @@ export class Director {
 }
 
 function phaseChanged(ev: GameEvent | { type: 'TICK' }): boolean {
-  return ['RETRY', 'RETRY_UNTIMED', 'RESTART_MISSION', 'CONTINUE', 'START', 'PLAY_AGAIN', 'REPLAY'].includes(ev.type);
+  return ['RETRY', 'RESTART_MISSION', 'START', 'PLAY_AGAIN', 'REPLAY'].includes(ev.type);
 }
 
 export { postLabel };
