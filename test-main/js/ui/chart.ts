@@ -1,4 +1,4 @@
-// The route chart (SVG). North up, one uniform scale, at least 12 % internal margin. Outside lengths sit at edge
+// The route chart (SVG). North up, one uniform scale, at least 12 % internal margin (less on short phone charts). Outside lengths sit at edge
 // midpoints along the outward normal; collisions are solved after every layout, with leaders when needed. Unknown
 // lengths show a "?" chip and a text equivalent. Inside guides are grey, dashed, measurable and never selectable.
 
@@ -128,7 +128,10 @@ export class Chart {
     this.svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
     const bw = r.bounds.maxX - r.bounds.minX, bh = r.bounds.maxY - r.bounds.minY;
     const compact = !!this.opts.compact;
-    const mx = compact ? W * 0.12 : Math.max(W * 0.12, 46), my = compact ? H * 0.12 : Math.max(H * 0.12, 38);
+    // Short charts (phones held sideways) keep only the room an outside label needs, so short sides stay readable.
+    const short = !compact && H < 320;
+    const mx = compact ? W * 0.12 : short ? Math.max(W * 0.08, 34) : Math.max(W * 0.12, 46);
+    const my = compact ? H * 0.12 : short ? Math.max(H * 0.08, 34) : Math.max(H * 0.12, 38);
     const scale = Math.max(0.1, Math.min((W - 2 * mx) / bw, (H - 2 * my) / bh));
     this.map = {
       scale, minX: r.bounds.minX, maxY: r.bounds.maxY, width: W, height: H,
@@ -331,37 +334,70 @@ export class Chart {
       placed.push({ x: mx - w / 2, y: my - h / 2, w, h });
     }
     const segs = r.edges.map((e) => [...this.project(e.a), ...this.project(e.b)] as [number, number, number, number]);
-    for (const e of r.edges) {
+    const fs = this.fs;
+    const info = r.edges.map((e) => {
       const unknown = e.hidden && !this.progress.revealed.includes(e.number);
       // every length carries its unit (km), unknown sides included: "? km"
       const text = `${unknown ? '?' : String(e.length)} ${T('km')}`;
-      const fs = this.fs;
       const w = unknown ? fs * 0.62 * text.length + fs * 0.9 : fs * 0.6 * text.length + 6, h = unknown ? fs * 1.6 : fs * 1.1;
-      const [mx, my] = this.project(e.mid);
-      // Screen-space outward normal (y flips).
-      const nx = e.normal[0], ny = -e.normal[1];
-      const len = Math.hypot(segs[e.index][2] - segs[e.index][0], segs[e.index][3] - segs[e.index][1]);
-      const tx = -ny, ty = nx; // along the edge
-      let best: Box | null = null;
-      let bestScore = Infinity;
-      for (const off of [fs * 0.9, fs * 1.3, fs * 1.8, fs * 2.5, fs * 3.3]) {
-        for (const slide of [0, 0.18, -0.18, 0.32, -0.32]) {
-          const cx = mx + nx * (off + (Math.abs(nx) * w) / 2) + tx * slide * len;
-          const cy = my + ny * (off + (Math.abs(ny) * h) / 2) + ty * slide * len;
-          const box = { x: cx - w / 2, y: cy - h / 2, w, h };
-          let hits = 0;
-          for (const p of placed) if (overlap(box, p)) hits += 2;
-          for (const m of markers) if (overlap(box, m)) hits += 2;
-          for (const sg of segs) if (segBox(sg[0], sg[1], sg[2], sg[3], box)) hits += 1;
-          if (box.x < 0 || box.y < 0 || box.x + w > this.map.width || box.y + h > this.map.height) hits += 1;
-          const score = hits * 1000 + off + Math.abs(slide) * 40;
-          if (score < bestScore) { bestScore = score; best = box; }
-          if (hits === 0) break;
+      return { e, unknown, text, w, h };
+    });
+    // Greedy placement in a given order. Text on text (or on a name or post) is unreadable, so it costs most; leaving
+    // the chart (towards the question or the caption) costs as much. Lengths always stay outside the shape: the
+    // inside is where the "skip the inside line" seams live.
+    const plan = (order: number[]): { boxes: Box[]; hits: number; cost: number } => {
+      const taken = placed.slice();
+      const boxes: Box[] = [];
+      let cost = 0, hitsAll = 0;
+      for (const i of order) {
+        const { e, w, h } = info[i];
+        const [mx, my] = this.project(e.mid);
+        // Screen-space outward normal (y flips).
+        const nx = e.normal[0], ny = -e.normal[1];
+        const len = Math.hypot(segs[e.index][2] - segs[e.index][0], segs[e.index][3] - segs[e.index][1]);
+        const tx = -ny, ty = nx; // along the edge
+        let best: Box | null = null;
+        let bestScore = Infinity;
+        for (const off of [fs * 0.9, fs * 1.3, fs * 1.8, fs * 2.5, fs * 3.3, fs * 4.4, fs * 5.6]) {
+          for (const slide of [0, 0.18, -0.18, 0.32, -0.32, 0.5, -0.5, 0.7, -0.7, 0.9, -0.9]) {
+            const cx = mx + nx * (off + (Math.abs(nx) * w) / 2) + tx * slide * len;
+            const cy = my + ny * (off + (Math.abs(ny) * h) / 2) + ty * slide * len;
+            const box = { x: cx - w / 2, y: cy - h / 2, w, h };
+            let hits = 0;
+            for (const p of taken) if (overlap(box, p)) hits += 4;
+            for (const m of markers) if (overlap(box, m)) hits += 4;
+            for (const sg of segs) if (segBox(sg[0], sg[1], sg[2], sg[3], box)) hits += 1;
+            if (box.y < 0 || box.y + h > this.map.height) hits += 4; // the question above, the caption below
+            if (box.x < -12 || box.x + w > this.map.width + 12) hits += 4; // past the padding: off screen or under the keypad
+            else if (box.x < 0 || box.x + w > this.map.width) hits += 1; // into the side padding only
+            const score = hits * 1000 + off + Math.abs(slide) * 40;
+            if (score < bestScore) { bestScore = score; best = box; }
+            if (hits === 0) break;
+          }
+          if (bestScore < 1000) break;
         }
-        if (bestScore < 1000) break;
+        taken.push(best as Box);
+        boxes[i] = best as Box;
+        cost += bestScore;
+        hitsAll += Math.floor(bestScore / 1000);
       }
-      const box = best as Box;
-      placed.push(box);
+      return { boxes, hits: hitsAll, cost };
+    };
+    // Route order first; when a label still collides, also try every rotation of the order, both ways round, and
+    // keep the cheapest layout (a crowded corner then goes to whichever label has another way out).
+    const n = info.length;
+    const ids = info.map((_, i) => i);
+    let bestPlan = plan(ids);
+    for (let k = 0; k < n && bestPlan.hits > 0; k++) {
+      for (const dir of [1, -1]) {
+        if (k === 0 && dir === 1) continue;
+        const p = plan(ids.map((_, j) => (((k + dir * j) % n) + n) % n));
+        if (p.cost < bestPlan.cost) bestPlan = p;
+      }
+    }
+    for (const [i, { e, unknown, text, w, h }] of info.entries()) {
+      const [mx, my] = this.project(e.mid);
+      const box = bestPlan.boxes[i];
       const cx = box.x + w / 2, cy = box.y + h / 2;
       if (Math.hypot(cx - mx, cy - my) > fs * 2.6) {
         this.g.labels.appendChild(s('line', { class: 'c-leader', x1: mx, y1: my, x2: cx, y2: cy }));

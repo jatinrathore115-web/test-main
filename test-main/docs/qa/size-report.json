@@ -1,19 +1,19 @@
 {
   "root": "dist",
-  "generated": "2026-12-30T10:10:29.285Z",
+  "generated": "2026-12-30T11:45:41.978Z",
   "total": {
-    "bytes": 15715221,
-    "transfer": 13121359
+    "bytes": 15716361,
+    "transfer": 13121680
   },
   "web": {
-    "bytes": 8700210,
-    "transfer": 7860572
+    "bytes": 8701350,
+    "transfer": 7860893
   },
   "byExt": {
     ".js": {
       "files": 5,
-      "bytes": 8113129,
-      "transfer": 5574433
+      "bytes": 8113683,
+      "transfer": 5574669
     },
     ".webp": {
       "files": 16,
@@ -32,8 +32,8 @@
     },
     ".css": {
       "files": 1,
-      "bytes": 50250,
-      "transfer": 11148
+      "bytes": 50836,
+      "transfer": 11233
     },
     ".m4a": {
       "files": 84,
@@ -96,8 +96,8 @@
     {
       "file": "js\\game.js",
       "ext": ".js",
-      "bytes": 1071820,
-      "transfer": 304233
+      "bytes": 1072374,
+      "transfer": 304469
     },
     {
       "file": "assets\\images\\sprites\\Rio.webp",
@@ -264,8 +264,8 @@
     {
       "file": "css\\game.css",
       "ext": ".css",
-      "bytes": 50250,
-      "transfer": 11148
+      "bytes": 50836,
+      "transfer": 11233
     },
     {
       "file": "assets\\VO\\en\\radio2.m4a",

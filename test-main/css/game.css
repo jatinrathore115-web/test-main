@@ -522,6 +522,9 @@ button { font: inherit; color: inherit; }
 
 /* ---- the opening story: Skip in reach the whole time, captions clear of it ---- */
 .skip { z-index: 18; }
+/* script S02: Skip stays at the top right through the whole opening story */
+.app[data-phase="intro"] .skip { top: calc(var(--pad) + var(--safe-t)); bottom: auto; }
+.app[data-phase="intro"] .title__tools { visibility: hidden; }
 .app[data-phase="intro"] .captions { max-width: min(560px, calc(100vw - 220px)); }
 
 /* ---- mission card ---- */
@@ -892,4 +895,19 @@ button { font: inherit; color: inherit; }
 /* short landscape phones: the sum rides above the bottom row so 2x and FIRE never cover it */
 @media (orientation: landscape) and (max-height: 520px) {
   .hud__eq { bottom: calc(var(--pad) + var(--safe-b) + 62px); }
+}
+/* short landscape phones: the chart ends above the two-line caption, so no length sits under it */
+@media (max-height: 420px) and (orientation: landscape) {
+  .has-desk .chart-host { margin-bottom: 76px; }
+  .chart-slot__q { font-size: 16px; }
+}
+/* desktop and tablet landscape: a two-line caption is about 86px tall and sits 34px up, so the chart stops above it */
+@media (orientation: landscape) and (min-height: 421px) {
+  .has-desk .chart-host { margin-bottom: 122px; }
+}
+/* upright tablets: a keypad panel of known height, the caption just above the legend, and the chart ending above it */
+@media (min-width: 521px) and (orientation: portrait) {
+  .side { height: clamp(380px, 42vh, 460px); max-height: none; }
+  .has-desk .captions { bottom: calc(clamp(380px, 42vh, 460px) + 34px + var(--safe-b)); }
+  .has-desk .chart-host { margin-bottom: 104px; }
 }
