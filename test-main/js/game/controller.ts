@@ -28,8 +28,8 @@ export interface Failure {
   shot: ShotPlan | null;
   /** The script's message for the number that was loaded. */
   diagnosis: Diagnosis;
-  /** Help level after this miss: 1 on the map, 2 also above the question, 3 the missing sides worked out. */
-  level: 0 | 1 | 2 | 3;
+  /** Help level after this miss: 1 the hint on the island picture, 2 it also stays above the question. */
+  level: 0 | 1 | 2;
   /** The number that was loaded (kept privately to choose the hint; never shown as an error amount). */
   entry: number;
 }
@@ -80,7 +80,7 @@ export type GameEvent =
   | { type: 'KEY'; digit: number }
   | { type: 'ERASE' }
   | { type: 'CLEAR' }
-  | { type: 'LOAD' }
+  | { type: 'LOAD'; skipToLast?: boolean }
   | { type: 'FIRE' }
   | { type: 'LATCH'; token: number }
   | { type: 'FLIGHT_FAILED'; token: number }
@@ -203,16 +203,18 @@ export class GameController {
         if (s.phase !== 'boot') return false;
         return this.go({ ...s, phase: 'title' }, ev);
       case 'START':
-        // START always begins a new game with the full opening (Home returns here).
+        // The first START opens the story; after it has been seen once, START goes to How to Play and the title
+        // also offers "Watch story" (the script, page 2).
         if (s.phase !== 'title') return false;
-        return this.newGame(ev, 'intro');
+        return this.newGame(ev, s.progress.storySeen ? 'howto' : 'intro');
       case 'PLAY_AGAIN':
         // An immediate replay leaves out the long opening but always shows How to play.
         if (s.phase !== 'recap') return false;
         return this.newGame(ev, 'howto');
       case 'WATCH_STORY':
+        // the full opening again, then How to Play and the missions, as on the first START
         if (s.phase !== 'title') return false;
-        return this.go({ ...s, phase: 'intro', storyOnly: true, paused: false }, ev);
+        return this.newGame(ev, 'intro');
       case 'INTRO_DONE': {
         if (s.phase !== 'intro') return false;
         const progress = { ...s.progress, storySeen: true };
@@ -243,15 +245,17 @@ export class GameController {
         // Any whole number from 0 to 999 is a real attempt (0, 4 and 100 included); a blank box cannot load.
         if (s.phase !== 'plan' || !/^\d{1,3}$/.test(s.entered)) return false;
         const n = Number(s.entered);
+        // "Skip to the last side" (retries only): the earlier sides are worked through with the same rules, so Sagar
+        // waits before the last FIRE, or before the first side the new rope cannot reach.
+        if (ev.skipToLast) return s.misses > 0 ? this.go({ ...s, ...skipAhead(this.route, n), phase: 'target', loaded: n }, ev) : false;
         return this.go({ ...s, phase: 'target', loaded: n, remaining: n }, ev);
       }
       case 'FIRE':
         return this.fire(ev);
       case 'LATCH': {
         if (s.phase !== 'flight' || !s.shot || s.shot.outcome !== 'ok') return false;
-        const e = this.route.edges[s.shot.edgeIndex];
-        const revealedEdges = e.hidden && !s.revealedEdges.includes(e.number) ? [...s.revealedEdges, e.number] : s.revealedEdges;
-        return this.go({ ...s, phase: 'slide', remaining: s.shot.after, revealedEdges }, ev);
+        // A hidden side stays "? km" through the whole rescue: it is revealed, with its reasoning, on the win.
+        return this.go({ ...s, phase: 'slide', remaining: s.shot.after }, ev);
       }
       case 'FLIGHT_FAILED': {
         if (s.phase !== 'flight' || !s.shot || s.shot.outcome === 'ok') return false;
@@ -345,7 +349,8 @@ export class GameController {
       const earned = starsFor(s.misses);
       const { table } = recordBest(s.progress.best, route.id, s.misses);
       const runStars = s.mode === 'campaign' ? { ...s.runStars, [route.id]: earned } : s.runStars;
-      const ok = this.go({ ...s, phase: 'success', collectedIds, edgeIndex: e.index, joined, earned, runStars, speedUnlocked, progress: { ...s.progress, best: table }, shot: null }, ev);
+      const revealedEdges = route.edges.filter((x) => x.hidden).map((x) => x.number);
+      const ok = this.go({ ...s, phase: 'success', collectedIds, edgeIndex: e.index, joined, earned, runStars, speedUnlocked, revealedEdges, progress: { ...s.progress, best: table }, shot: null }, ev);
       this.persist();
       return ok;
     }
@@ -411,6 +416,57 @@ export class GameController {
     this.store.write(JSON.stringify(file));
     for (const fn of this.cueListeners) fn({ type: 'saved' });
   }
+}
+
+/**
+ * Where "Skip to the last side" leaves Sagar: every side before the last is crossed with the same rules as FIRE, so
+ * he waits before the last side, or before the first earlier side the rope cannot reach (that FIRE then fails as
+ * usual). Friends on the way are picked up once.
+ */
+export function skipAhead(route: Route, loaded: number): Pick<GameState, 'edgeIndex' | 'remaining' | 'collectedIds'> {
+  let remaining = loaded;
+  const collectedIds: string[] = [];
+  const last = route.edges.length - 1;
+  for (let i = 0; i < last; i++) {
+    const e = route.edges[i];
+    if (remaining < e.length) return { edgeIndex: i, remaining, collectedIds };
+    remaining -= e.length;
+    const to = route.posts[e.to];
+    if (to.kind === 'diver' && to.name && !collectedIds.includes(to.name)) collectedIds.push(to.name);
+  }
+  return { edgeIndex: last, remaining, collectedIds };
+}
+
+/** Friends safe across the whole game: five for each team already home, plus this team's pickups (never over 15). */
+export function safeTotal(s: Readonly<GameState>, teamSize = 5, teams = 3): number {
+  // a team counts once it is home: from its win screen on (the next mission's index already counts it)
+  const home = s.phase === 'finale' || s.phase === 'recap' ? teams : s.phase === 'success' ? s.missionIndex + 1 : s.missionIndex;
+  const now = ['plan', 'target', 'flight', 'slide', 'shotFail', 'retry'].includes(s.phase) ? s.collectedIds.length : 0;
+  return Math.min(teams * teamSize, home * teamSize + now);
+}
+
+/**
+ * From the first unknown side on, the balance is hidden: "Rope left ? km" (script p. 16). It stays hidden through
+ * the rest of the rescue, a fall and the boat; the win shows everything.
+ */
+export function ropeMasked(route: Route, s: Readonly<GameState>): boolean {
+  const first = route.edges.findIndex((e) => e.hidden);
+  if (first < 0 || s.phase === 'success') return false;
+  if ((s.phase === 'slide' || s.phase === 'shotFail') && s.shot) return s.shot.edgeIndex >= first;
+  return ['target', 'flight', 'shotFail'].includes(s.phase) && s.edgeIndex > first;
+}
+
+/**
+ * The subtraction under "Rope left" after a side: "54 − 5 = 49 km" before the first unknown side, then masked:
+ * "21 km − ? km = ? km" on it, "? km − 16 km = ? km" on a later known side and "? km − ? km = ? km" on a later unknown.
+ */
+export function legEquation(route: Route, edgeIndex: number, before: number, after: number, km: string): string {
+  const first = route.edges.findIndex((e) => e.hidden);
+  const e = route.edges[edgeIndex];
+  if (first < 0 || edgeIndex < first) return `${before} − ${e.length} = ${after} ${km}`;
+  const b = edgeIndex === first ? `${before} ${km}` : `? ${km}`;
+  const len = e.hidden ? `? ${km}` : `${e.length} ${km}`;
+  return `${b} − ${len} = ? ${km}`;
 }
 
 export { DEFAULT_SETTINGS, emptyProgress };

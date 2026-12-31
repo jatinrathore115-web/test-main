@@ -2,15 +2,15 @@
 // Try Again), S19/S21/S23 (the result card), chart inspection during the rescue, and every leg in map view. The chart
 // stays put while the panel changes. All lengths are in km.
 
-import type { Failure, GameEvent, GameState } from '../game/controller';
+import { ropeMasked, safeTotal, type Failure, type GameEvent, type GameState } from '../game/controller';
 import type { Route } from '../game/route';
-import { relationWorking, sumText, type Teaching } from '../game/teaching';
+import { relationEdges, winLine, type Teaching } from '../game/teaching';
 import { Chart } from './chart';
 import { clear, h, icon, onAction, s, Scope, setText } from './dom';
 import { enter, gsap, isReduced, slideIn } from './motion';
 import { drawRope } from './rope';
 
-export type DeskMode = 'plan' | 'retry' | 'success' | 'inspect' | 'map';
+export type DeskMode = 'survey' | 'plan' | 'retry' | 'success' | 'inspect' | 'map';
 
 export interface DeskActions {
   dispatch(ev: GameEvent): void;
@@ -21,8 +21,13 @@ export interface DeskActions {
 }
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
-/** "Edge 3", for relations that name an edge instead of its length. */
-const edgeName = (n: number): string => T('edgeName', { n });
+/** How much of the navy chart backing covers the islands once the shape is drawn: the art shows at about 40 %. */
+const ART_A = 0.6;
+/** A corner named for the win reasoning: "Base", "Jatin" or "Empty island". */
+const cornerName = (route: Route, v: number): string => {
+  const p = route.posts[v];
+  return p.kind === 'base' ? T('postBase') : p.kind === 'relay' ? T('targetEmpty') : (p.name as string);
+};
 const km = (n: number | string): string => `${n} ${T('km')}`;
 
 export function postLabel(route: Route, vertex: number): string {
@@ -79,13 +84,19 @@ export class Desk {
   private route: Route | null = null;
   private teaching: Teaching | null = null;
   private revealTl: gsap.core.Timeline | null = null;
+  private safeEl: HTMLElement;
+  private surveyNavEl: HTMLElement | null = null;
+  /** Sides the player has tapped to keep count (a thicker line); never a running total, never checked. */
+  private tally = new Set<number>();
+  private winTl: gsap.core.Timeline | null = null;
 
   constructor(parent: HTMLElement, private actions: DeskActions) {
     this.badge = h('span', { class: 'badge num' });
     this.name = h('h2', { class: 'topbar__name' });
     const pauseBtn = h('button', { class: 'icon-btn', type: 'button', 'aria-label': T('btnPause'), 'data-testid': 'desk-pause' }, icon('pause'));
     onAction(this.scope, pauseBtn, () => this.actions.pause());
-    const top = h('header', { class: 'topbar' }, this.badge, this.name, h('span', { class: 'topbar__spacer' }), pauseBtn);
+    this.safeEl = h('span', { class: 'topbar__safe pill num', 'data-testid': 'desk-safe' });
+    const top = h('header', { class: 'topbar' }, this.badge, this.name, h('span', { class: 'topbar__spacer' }), this.safeEl, pauseBtn);
 
     this.headQ = h('h1', { class: 'chart-slot__q', id: 'chart-q' });
     this.headSub = h('p', { class: 'chart-slot__sub' });
@@ -129,6 +140,7 @@ export class Desk {
     this.chart.setRoute(route);
     this.fillLegend(route);
     this.chart.svg.setAttribute('aria-labelledby', 'route-desc');
+    this.tally.clear();
     this.describe([]);
   }
 
@@ -195,9 +207,20 @@ export class Desk {
     clear(this.side);
     this.fireBubble = null;
     this.entryEl = this.loadBtn = this.fireBtn = this.mapRope = this.mapTarget = this.mapEq = this.mapSafe = this.speedBtn = null;
+    this.surveyNavEl = null;
+    this.winTl?.kill();
+    this.winTl = null;
+    setText(this.safeEl, T('safeCount', { n: safeTotal(st) }));
+    // tapping an outside side keeps count with a thicker line, only while the question is up
+    this.chart.onEdgeTap = mode === 'plan' ? (i) => this.toggleTally(i + 1) : null;
+    this.chart.highlight(mode === 'plan' ? [...this.tally] : []);
     let card: HTMLElement;
     const f = st.failure;
     switch (mode) {
+      case 'survey':
+        this.head('', null);
+        card = this.surveyCard(r);
+        break;
       case 'plan':
         // from the second failed try the same message stays above the question
         this.head('planQuestion', null, f && f.level >= 2 ? T(f.diagnosis.hintKey, { n: f.diagnosis.sides }) : null);
@@ -238,7 +261,7 @@ export class Desk {
       this.revealTl = tl;
       this.panelScope.add(() => { if (this.revealTl === tl) { this.revealTl = null; tl.progress(1); } });
     } else {
-      gsap.set(this.el.querySelector('.chart-slot'), { '--slot-a': 1 });
+      if (mode !== 'survey') gsap.set(this.el.querySelector('.chart-slot'), { '--slot-a': mode === 'inspect' || mode === 'map' ? 1 : ART_A });
       const tw = slideIn(card, { onComplete: settled });
       this.panelScope.add(() => tw.kill());
     }
@@ -246,21 +269,44 @@ export class Desk {
     if (first) requestAnimationFrame(() => { if (this.mode === mode) first.focus({ preventScroll: true }); });
   }
 
+  private toggleTally(n: number): void {
+    if (this.tally.has(n)) this.tally.delete(n); else this.tally.add(n);
+    this.chart.highlight([...this.tally]);
+  }
+
+  /** Clear the tapped sides (a new attempt keeps them; a new mission does not). */
+  clearTally(): void {
+    this.tally.clear();
+    if (this.mode === 'plan') this.chart.highlight([]);
+  }
+
+  // ------------------------------------------------------------------ the map steps (script pp. 7-15)
+  /** The map steps' panel: the mission, the step's line and a place for the page controls. */
+  private surveyCard(r: Route): HTMLElement {
+    this.surveyNavEl = h('div', { class: 'survey__nav' });
+    return h('div', { class: 'card survey', 'data-testid': 'survey-card' },
+      h('p', { class: 'kicker', text: r.name }), h('span', { class: 'side__grow' }), this.surveyNavEl);
+  }
+
+  /** Where the director puts the map steps' Next/Back/Replay. */
+  get surveyNav(): HTMLElement | null {
+    return this.surveyNavEl;
+  }
+
+  /** Show one map step's line above the chart; step 0 shows the islands fully, later steps fade the art. */
+  surveyLine(text: string, step: number): void {
+    setText(this.headQ, text);
+    const slot = this.el.querySelector('.chart-slot') as HTMLElement;
+    const a = step === 0 ? 0 : ART_A;
+    if (isReduced()) gsap.set(slot, { '--slot-a': a });
+    else gsap.to(slot, { '--slot-a': a, duration: 0.8, ease: 'power1.inOut' });
+  }
+
   // ------------------------------------------------------------------ cards
   private btn(key: string, cls: string, testid: string, fn: () => void, autofocus = false): HTMLButtonElement {
     const b = h('button', { class: `btn ${cls}`, type: 'button', 'data-testid': testid, 'data-autofocus': autofocus || null }, T(key));
     onAction(this.panelScope, b, fn);
     return b;
-  }
-
-  /** From the third failed try the missing sides are worked out (the child still adds the total). */
-  private workings(r: Route, t: Teaching): HTMLElement {
-    return h('div', { class: 'workings', 'data-testid': 'workings' },
-      h('p', { class: 'ladder-label', text: T('workedOut') }),
-      ...t.relations.map((rel) => {
-        const e = r.edges[rel.edge - 1];
-        return h('p', { class: 'eq eq--small num', 'data-testid': 'relation', text: `? = ${relationWorking(r, rel, e.length, edgeName)} ${T('km')}` });
-      }));
   }
 
   private planCard(r: Route, t: Teaching, st: Readonly<GameState>): HTMLElement {
@@ -276,9 +322,11 @@ export class Desk {
     key('0', { type: 'KEY', digit: 0 }, 'num');
     key(T('btnErase'), { type: 'ERASE' }, 'key--word');
     this.loadBtn = this.btn('btnLoad', 'btn--primary btn--big', 'load', () => this.actions.dispatch({ type: 'LOAD' }));
+    // on a retry only: the same rope, checked side by side up to the last side (no answer is skipped)
+    const skipLast = st.misses > 0 ? this.btn('btnSkipLast', 'btn--ghost', 'skip-last', () => this.actions.dispatch({ type: 'LOAD', skipToLast: true })) : null;
+    void r; void t;
     const card = h('div', { class: 'card' },
-      st.failure && st.failure.level >= 3 ? this.workings(r, t) : null,
-      h('p', { class: 'sr-only', id: 'units-label', text: T('ropeUnits') }), this.entryEl, keys, h('span', { class: 'side__grow' }), this.loadBtn);
+      h('p', { class: 'entry-label', id: 'units-label', text: T('typePerimeter') }), this.entryEl, keys, h('span', { class: 'side__grow' }), h('div', { class: 'load-row' }, this.loadBtn, skipLast));
     this.updateEntry(st.entered);
     return card;
   }
@@ -288,8 +336,9 @@ export class Desk {
     clear(this.entryEl);
     this.entryEl.append(h('span', { text: entered }), h('i', { class: 'entry__caret', 'aria-hidden': 'true' }), h('span', { class: 'entry__unit', text: T('km') }));
     this.entryEl.setAttribute('aria-label', entered ? T('entryAria', { n: entered }) : T('entryEmpty'));
-    const ok = /^\d{1,3}$/.test(entered);
+    const ok = /^\d{1,3}$/.test(entered) && Number(entered) > 0;
     this.loadBtn?.setAttribute('aria-disabled', ok ? 'false' : 'true');
+    this.side.querySelector('[data-testid="skip-last"]')?.setAttribute('aria-disabled', ok ? 'false' : 'true');
   }
 
   /** Flash a keypad key (keyboard entry mirrors the on-screen key). */
@@ -301,40 +350,70 @@ export class Desk {
   }
 
   /** S27: the map returns with the message that fits the mistake (never how far off it was), then Try Again. */
-  private retryCard(r: Route, t: Teaching, st: Readonly<GameState>): HTMLElement {
+  private retryCard(_r: Route, _t: Teaching, st: Readonly<GameState>): HTMLElement {
     const f = st.failure as Failure;
     return h('div', { class: 'card', 'data-testid': 'retry-card' },
-      h('p', { class: 'kicker', text: r.name }),
+      h('p', { class: `fail-label fail-label--${f.kind === 'slack' ? 'long' : 'short'}`, 'data-testid': 'fail-label', text: T(f.kind === 'slack' ? 'failLongLabel' : 'failShortLabel') }),
+      h('p', { class: 'kicker', text: T('hintKicker') }),
       h('p', { class: 'hint-title', 'data-testid': 'hint', role: 'status', text: T(f.diagnosis.hintKey, { n: f.diagnosis.sides }) }),
-      f.level >= 3 ? this.workings(r, t) : null,
       h('span', { class: 'side__grow' }),
       this.btn('btnTryAgain', 'btn--primary btn--big', 'try-again', () => this.actions.dispatch({ type: 'RETRY' }), true));
   }
 
-  /** S19 / S21 / S23: one term per side, the perimeter on its own line, the stars, then Next Mission or Finish. */
+  /**
+   * The win (script pp. 9, 12, 15): the missing sides first, each with its reasoning and its sides lit on the map;
+   * then the sum built term by term with each side glowing as its number arrives; a full-outline glow; the
+   * perimeter, the stars with their reason, the safe count and Next Mission or Finish. The sum has its own reserved
+   * line, so nothing jumps as the numbers come in.
+   */
   private successCard(r: Route, t: Teaching, st: Readonly<GameState>): HTMLElement {
-    const missing = r.edges.filter((e) => e.hidden);
-    const rel = (n: number) => t.relations.find((x) => x.edge === n);
     const next = st.mode === 'campaign' && st.missionIndex < 2;
-    return h('div', { class: 'card', 'data-testid': 'success-card' },
+    const lines = t.relations.map((rel) => h('p', { class: 'eq eq--small num win-line', 'data-testid': 'win-line',
+      text: winLine(r, rel, (v) => cornerName(r, v), (k) => T(k), (a2, b2) => T('postTo', { a: a2, b: b2 }), T('km')) }));
+    const sum = h('p', { class: 'eq eq--small num win-sum', 'data-testid': 'result-sum', text: '' });
+    const per = h('p', { class: 'h1 num', 'data-testid': 'perimeter', text: T('perimeterIs', { n: r.perimeter }) });
+    const tries = st.misses + 1;
+    const why = h('p', { class: 'stars-why', 'data-testid': 'stars-why', text: tries <= 3 ? T(`starsWhy${tries}`) : T('starsWhyN', { n: tries }) });
+    const stars = h('div', { class: 'win-stars' }, starRow(st.earned), why);
+    const safe = h('p', { class: 'win-safe num', 'data-testid': 'win-safe', text: T('safeCount', { n: safeTotal(st) }) });
+    const go = next ? this.btn('btnNextMission', 'btn--primary btn--big', 'next-mission', () => this.actions.dispatch({ type: 'NEXT' }), true)
+      : this.btn('btnFinish', 'btn--primary btn--big', 'finish', () => this.actions.dispatch({ type: 'FINISH' }), true);
+    const card = h('div', { class: 'card win', 'data-testid': 'success-card' },
       h('p', { class: 'kicker', text: r.name }),
-      h('p', { class: 'eq eq--small num', 'data-testid': 'result-sum', text: `${sumText(r, [], false)} = ${km(r.perimeter)}` }),
-      h('p', { class: 'h1 num', 'data-testid': 'perimeter', text: T('perimeterIs', { n: r.perimeter }) }),
-      starRow(st.earned),
-      ...missing.map((e) => {
-        const rr = rel(e.number);
-        const working = rr ? relationWorking(r, rr, e.length, edgeName) : String(e.length);
-        return h('p', { class: 'eq eq--small num muted' }, h('span', { text: `? = ${working} ${T('km')}` }));
-      }),
-      h('span', { class: 'side__grow' }),
-      next ? this.btn('btnNextMission', 'btn--primary btn--big', 'next-mission', () => this.actions.dispatch({ type: 'NEXT' }), true)
-        : this.btn('btnFinish', 'btn--primary btn--big', 'finish', () => this.actions.dispatch({ type: 'FINISH' }), true));
+      lines.length ? h('p', { class: 'win-head', text: T('winMissing') }) : null, ...lines,
+      sum, per, stars, safe, h('span', { class: 'side__grow' }), go);
+    // the reveal, in order; the chart glows with each step
+    const later = [...lines, per, stars, safe, go];
+    const R = isReduced();
+    go.disabled = true; // time to read: Next Mission / Finish comes once the reasoning and the sum are done
+    const tl = gsap.timeline({ delay: R ? 0 : 0.5 });
+    gsap.set(later, { opacity: 0 });
+    t.relations.forEach((rel, i) => {
+      tl.call(() => this.chart.highlight(relationEdges(rel)));
+      tl.to(lines[i], { opacity: 1, duration: R ? 0.01 : 0.4 });
+      tl.to({}, { duration: R ? 0.01 : 1.6 });
+    });
+    const terms: string[] = [];
+    r.edges.forEach((e) => {
+      tl.call(() => { terms.push(String(e.length)); setText(sum, terms.join(' + ')); this.chart.highlight([e.number]); });
+      tl.to({}, { duration: R ? 0.01 : 0.55 });
+    });
+    tl.call(() => { setText(sum, `${r.edges.map((e) => e.length).join(' + ')} = ${km(r.perimeter)}`); this.chart.highlight([]); this.chart.setGold(true); });
+    tl.to(per, { opacity: 1, duration: R ? 0.01 : 0.35 }, R ? undefined : '+=0.5');
+    tl.to(stars, { opacity: 1, duration: R ? 0.01 : 0.35 }, R ? undefined : '+=0.3');
+    tl.to(safe, { opacity: 1, duration: R ? 0.01 : 0.35 }, R ? undefined : '+=0.2');
+    tl.to(go, { opacity: 1, duration: R ? 0.01 : 0.3 }, R ? undefined : '+=0.3');
+    tl.call(() => { go.disabled = false; go.focus({ preventScroll: true }); });
+    if (R) tl.progress(1);
+    this.winTl = tl;
+    this.panelScope.add(() => tl.kill());
+    return card;
   }
 
   private inspectCard(r: Route, st: Readonly<GameState>): HTMLElement {
     return h('div', { class: 'card' },
       h('p', { class: 'kicker', text: targetLabel(r, st.edgeIndex) }),
-      h('p', { class: 'h2' }, h('span', { text: `${T('hudRopeLeft')} ` }), h('b', { class: 'num', text: km(st.remaining) })),
+      h('p', { class: 'h2' }, h('span', { text: `${T('hudRopeLeft')} ` }), h('b', { class: 'num', text: ropeMasked(r, st) ? `? ${T('km')}` : km(st.remaining) })),
       h('span', { class: 'side__grow' }),
       this.btn('btnBack', 'btn--primary btn--big', 'close-chart', () => this.actions.closeInspect(), true));
   }
@@ -361,9 +440,12 @@ export class Desk {
   updateMap(r: Route, st: Readonly<GameState>, equation: string | null, busy: boolean, dt = 0): void {
     if (!this.mapRope) return;
     setText(this.mapTarget, st.phase === 'success' ? T('targetBase') : targetLabel(r, Math.min(st.edgeIndex, r.edges.length - 1)));
-    setText(this.mapRope, km(st.remaining));
-    this.mapRope.classList.toggle('is-empty', st.phase === 'shotFail' && st.remaining === 0 && st.shot?.outcome !== 'slack');
-    setText(this.mapSafe, T('hudSafe', { n: st.collectedIds.length }));
+    const masked = ropeMasked(r, st);
+    setText(this.mapRope, masked ? `? ${T('km')}` : km(st.remaining));
+    this.mapRope.setAttribute('aria-label', masked ? T('a11yMasked') : km(st.remaining));
+    this.mapRope.classList.toggle('is-empty', !masked && st.phase === 'shotFail' && st.remaining === 0 && st.shot?.outcome !== 'slack');
+    setText(this.mapSafe, T('safeCount', { n: safeTotal(st) }));
+    setText(this.safeEl, T('safeCount', { n: safeTotal(st) }));
     if (equation !== null) setText(this.mapEq, equation);
     if (this.fireBtn) {
       this.fireBtn.disabled = busy;

@@ -10,6 +10,8 @@ import { EASE, enter, gsap, isReduced, toast as toastAnim } from './motion';
 // ------------------------------------------------------------------ title
 export interface TitleActions {
   start(): void;
+  /** "Watch story": the full opening again (offered once the story has been seen). */
+  watch(): void;
   settings(): void;
   sound(): void;
 }
@@ -17,6 +19,8 @@ export interface TitleActions {
 export interface TitleInfo {
   sound: boolean;
   notice: string | null;
+  /** The story has been seen: show "Watch story" too. */
+  storySeen: boolean;
 }
 
 const IDLE_PULSE_MS = 4000;
@@ -25,6 +29,7 @@ export class TitleScreen {
   readonly el: HTMLElement;
   private scope = new Scope();
   private primary: HTMLButtonElement;
+  private watchBtn: HTMLButtonElement;
   private notice: HTMLElement;
   private soundBtn: HTMLButtonElement;
   private idleTimer = 0;
@@ -33,6 +38,8 @@ export class TitleScreen {
   constructor(parent: HTMLElement, private actions: TitleActions) {
     this.primary = h('button', { class: 'btn btn--primary btn--hero', type: 'button', 'data-testid': 'start' });
     onAction(this.scope, this.primary, () => this.actions.start());
+    this.watchBtn = h('button', { class: 'btn btn--ghost title__watch', type: 'button', 'data-testid': 'watch-story', hidden: true }, T('btnWatchStory'));
+    onAction(this.scope, this.watchBtn, () => this.actions.watch());
     this.soundBtn = h('button', { class: 'icon-btn title__icon', type: 'button', 'data-testid': 'sound' });
     const settings = h('button', { class: 'icon-btn title__icon', type: 'button', 'aria-label': T('btnSettings'), 'data-testid': 'settings' }, icon('gear'));
     onAction(this.scope, this.soundBtn, () => this.actions.sound());
@@ -49,7 +56,7 @@ export class TitleScreen {
         logo,
         h('p', { class: 'title__tagline', text: T('titleTagline') }),
         this.notice,
-        h('div', { class: 'title-screen__actions' }, this.primary)));
+        h('div', { class: 'title-screen__actions' }, this.primary, this.watchBtn)));
     parent.appendChild(this.el);
     // Any input restarts the idle countdown; after 4 s of nothing the main button starts to pulse.
     for (const ev of ['pointermove', 'pointerdown', 'keydown']) this.scope.on(window, ev, () => this.poke());
@@ -61,8 +68,9 @@ export class TitleScreen {
     this.el.hidden = false;
     gsap.set(this.el, { clearProps: 'opacity' });
     clear(this.primary);
-    // One button: START. It always plays the full opening (the script has no "continue").
+    // START (the first time it opens the story; later it goes to How to play) and, once seen, Watch story.
     this.primary.append(T('btnStart'), icon('arrow', 'icon arrow'));
+    this.watchBtn.hidden = !info.storySeen;
     this.notice.hidden = !info.notice;
     this.notice.textContent = info.notice ?? '';
     this.setSound(info.sound);
@@ -290,6 +298,8 @@ export class Recap {
   private scope = new Scope();
   private charts: Chart[] = [];
   private lines: HTMLElement[] = [];
+  private cards: HTMLElement[] = [];
+  private again: HTMLButtonElement;
 
   constructor(parent: HTMLElement, routes: Route[], runStars: Record<string, number>, a: RecapActions) {
     const cards = h('div', { class: 'recap__cards' });
@@ -301,11 +311,14 @@ export class Recap {
       cards.appendChild(h('article', { class: 'recap-card', 'data-testid': `recap-${r.id}` },
         h('div', { class: 'recap-card__top' }, h('span', { class: 'recap-card__name', text: T(SHAPE_KEYS[i] ?? 'missionNo', { n: i + 1 }) }), starRow(stars)),
         host,
-        h('p', { class: 'recap-card__total num', 'data-testid': `recap-total-${r.id}`, text: T('perimeterIs', { n: r.perimeter }) })));
+        h('p', { class: 'recap-card__total num', 'data-testid': `recap-total-${r.id}`, text: T('perimeterIs', { n: r.perimeter }) }),
+        h('p', { class: 'recap-card__lesson', 'data-testid': `recap-lesson-${i + 1}`, text: T(LEARN_KEYS[i]) })));
     });
+    this.cards = [...cards.children] as HTMLElement[];
     this.lines = LEARN_KEYS.map((k) => h('li', { class: 'recap__learn-line', text: T(k) }));
     const home = h('button', { class: 'btn btn--ghost', type: 'button', 'data-testid': 'recap-home' }, T('btnHome'));
     const again = h('button', { class: 'btn btn--primary btn--big', type: 'button', 'data-testid': 'play-again', 'data-autofocus': true }, T('btnPlayAgain'));
+    this.again = again;
     onAction(this.scope, home, () => a.home());
     onAction(this.scope, again, () => a.playAgain());
     const total = routes.reduce((n, r) => n + (runStars[r.id] ?? 0), 0);
@@ -315,6 +328,7 @@ export class Recap {
       h('div', { class: 'recap__foot' },
         h('ul', { class: 'recap__learn', 'data-testid': 'recap-learn' }, ...this.lines),
         h('div', { class: 'recap__end' },
+          h('p', { class: 'recap__safe num', 'data-testid': 'recap-safe', text: T('safeCount', { n: 15 }) }),
           h('p', { class: 'recap__score num', 'data-testid': 'total-stars' }, icon('star'), h('span', { text: T('recapStarsTotal', { n: total }) })),
           h('div', { class: 'actions' }, home, again))));
     parent.appendChild(this.el);
@@ -326,8 +340,16 @@ export class Recap {
       chart.setGold(true);
       this.charts.push(chart);
     });
-    enter(this.el.querySelectorAll('.recap-card'), { stagger: 0.08 });
-    requestAnimationFrame(() => again.focus({ preventScroll: true }));
+    this.page(0);
+  }
+
+  /** What you learnt, one page at a time: each shape with its lesson (0-2), then the stars, Play Again and Home (3). */
+  page(i: number): void {
+    this.el.dataset.page = String(i);
+    this.cards.forEach((c, k) => { c.hidden = i < 3 && k !== i; });
+    this.charts.forEach((c) => c.layout());
+    if (i < 3) enter(this.cards[i]);
+    else { enter(this.el.querySelector('.recap__end') as HTMLElement); requestAnimationFrame(() => this.again.focus({ preventScroll: true })); }
   }
 
   /** Lights the learning line Sagar is reading (-1: none). */

@@ -20,17 +20,12 @@
     "Max": "bm_george",
     "Ana": "af_bella",
     "Tej": "am_fenrir",
-    "sagar": "am_liam"
+    "sagar": "am_liam",
+    "narrator": "af_heart"
   },
   "lines": {
-    "story1": {
-      "speaker": "pilot",
-      "say": "Lighthouse island ahead. Team one, jump!"
-    },
     "story2": "Jatin",
     "story3": "Karan",
-    "story4": "pilot",
-    "story6": "sagar",
     "story7": "sagar",
     "helpJatin": "Jatin",
     "rescueNowJatin": {
@@ -181,12 +176,10 @@
     "hintDotted": "sagar",
     "hintKite50": "sagar",
     "hintTwoMissing": "sagar",
-    "hintLong": "sagar",
     "ruleShort": "sagar",
     "ruleLong": "sagar",
     "ruleExact": "sagar",
     "ruleSum": "sagar",
-    "lookTop": "sagar",
     "weDidIt": "sagar",
     "learn1": "sagar",
     "learn2": "sagar",
@@ -202,14 +195,6 @@
     "hintTwin69": {
       "speaker": "sagar",
       "say": "All the steps across add up to twenty-one kilometres. Which step is missing?"
-    },
-    "hintShort7": {
-      "speaker": "sagar",
-      "say": "A side is missing. Start at Base and count all seven sides."
-    },
-    "hintShort8": {
-      "speaker": "sagar",
-      "say": "A side is missing. Start at Base and count all eight sides."
     },
     "radio1": "pilot",
     "radio2": {
@@ -231,6 +216,65 @@
         "Leo"
       ],
       "say": "Hooray!"
-    }
+    },
+    "nar1a": "narrator",
+    "nar1b": "narrator",
+    "nar1c": "narrator",
+    "nar1d": "narrator",
+    "nar2a": "narrator",
+    "nar2b": "narrator",
+    "nar3": "narrator",
+    "nar5a": "narrator",
+    "nar5b": "narrator",
+    "nar6": "narrator",
+    "nar7": "narrator",
+    "nar8": "narrator",
+    "nar9a": "narrator",
+    "nar9b": "narrator",
+    "nar10": "narrator",
+    "nar11a": "narrator",
+    "nar11b": {
+      "speaker": "narrator",
+      "say": "Let's find Team one first."
+    },
+    "nar11c": "narrator",
+    "pilotJump1": {
+      "speaker": "pilot",
+      "say": "Team one, jump!"
+    },
+    "pilotJump2": {
+      "speaker": "pilot",
+      "say": "Team two, jump!"
+    },
+    "pilotJump3": {
+      "speaker": "pilot",
+      "say": "Team three, jump!"
+    },
+    "howStep1": "sagar",
+    "howStep3": "sagar",
+    "howStep4": "sagar",
+    "howPerim": "sagar",
+    "howInside": "sagar",
+    "mapTopPalm": "sagar",
+    "mapTopKite": {
+      "speaker": "sagar",
+      "say": "Look from above. Where is Team two?"
+    },
+    "mapTopTwin": {
+      "speaker": "sagar",
+      "say": "Look from above. Where is Team three?"
+    },
+    "mapSidesPalm": "sagar",
+    "mapSidesKite": "sagar",
+    "mapSidesTwin": "sagar",
+    "cluePalm2": "sagar",
+    "typePerimeter": "sagar",
+    "emptyNext": "sagar",
+    "radioSagar1": {
+      "speaker": "sagar",
+      "say": "Hold on, Team two! I'm coming."
+    },
+    "hintTrace": "sagar",
+    "radioSagar2": "sagar"
   }
 }

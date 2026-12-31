@@ -7,6 +7,7 @@ import type { ShotPlan } from '../game/rope';
 import type { Seq } from '../game/sequence';
 import type { Teaching } from '../game/teaching';
 import type { Line } from '../ui/captions';
+import type { StoryEvent } from '../game/script';
 
 export interface StageEnv {
   /** Queue a captioned line. */
@@ -15,6 +16,8 @@ export interface StageEnv {
   sfx(name: string, opts?: { pan?: number; gain?: number; rate?: number }): void;
   /** Continuous sound, keyed: start, update and stop. */
   loop(name: string, on: boolean, opts?: { gain?: number; rate?: number; pan?: number }): void;
+  /** Story overlays (team panel, jump count, safe count, the three paths): drawn by the director. */
+  story?(ev: StoryEvent): void;
 }
 
 /**
@@ -57,7 +60,10 @@ export interface Stage {
    * The 3D view draws the real scene instead and does not implement it.
    */
   backdrop?(still: Still | null): void;
-  introSeq(): Seq;
+  /** One opening-story beat (S01-S11, js/game/script.ts STORY), self-contained so Back and Replay are coherent. */
+  storyBeat(i: number): Seq;
+  /** Leave the story (Skip or its end): clear its props. */
+  storyEnd(): void;
   /** Meet the team: the camera visits each diver (flare, "Help!", name tag), then rises to the map. */
   briefSeq(): Seq;
   transitionSeq(index: number, replay?: boolean): Seq;

@@ -2,7 +2,7 @@
 // anchor, rope left in km, the pinned subtraction, the route inset, speed (after the first rescue) and FIRE.
 // FIRE stays visibly disabled for the whole fire -> latch -> slide -> land -> join sequence. There is no timer.
 
-import type { GameEvent, GameState } from '../game/controller';
+import { ropeMasked, safeTotal, type GameEvent, type GameState } from '../game/controller';
 import type { Route } from '../game/route';
 import { Chart } from './chart';
 import { targetLabel } from './desk';
@@ -24,6 +24,7 @@ export class Hud {
   readonly mini: Chart;
   private scope = new Scope();
   private name = h('span', { class: 'hud__name' });
+  private safe = h('span', { class: 'hud__safe num', 'data-testid': 'hud-safe' });
   private faces = h('span', { class: 'hud__faces', 'data-testid': 'portraits' });
   private rope = h('b', { class: 'num', 'data-testid': 'rope-left' });
   private ropePill: HTMLElement;
@@ -49,7 +50,7 @@ export class Hud {
     setText(this.bubble, T('tapFire'));
     this.ropePill = h('div', { class: 'pill hud__rope' }, h('span', { class: 'pill__muted', text: T('hudRopeLeft') }), this.rope);
     this.el = h('div', { class: 'hud', hidden: true },
-      h('div', { class: 'hud__left pill', 'data-testid': 'hud-crew' }, this.name, h('i', { class: 'pill__sep' }), this.faces),
+      h('div', { class: 'hud__left pill', 'data-testid': 'hud-crew' }, this.name, h('i', { class: 'pill__sep' }), this.faces, h('i', { class: 'pill__sep' }), this.safe),
       this.target,
       h('div', { class: 'hud__right' }, this.ropePill, pauseBtn),
       miniBtn, this.eq,
@@ -107,8 +108,12 @@ export class Hud {
       if (!on) this.lit.delete(name);
       el.classList.toggle('is-lit', on);
     }
-    setText(this.rope, `${st.remaining} ${T('km')}`);
-    this.ropePill.classList.toggle('is-empty', st.phase === 'shotFail' && st.remaining === 0 && st.shot?.outcome !== 'slack');
+    // from the first unknown side on the balance stays hidden (never leaked in text or accessible names)
+    const masked = ropeMasked(route, st);
+    setText(this.rope, masked ? `? ${T('km')}` : `${st.remaining} ${T('km')}`);
+    this.rope.setAttribute('aria-label', masked ? T('a11yMasked') : `${st.remaining} ${T('km')}`);
+    setText(this.safe, T('safeCount', { n: safeTotal(st) }));
+    this.ropePill.classList.toggle('is-empty', !masked && st.phase === 'shotFail' && st.remaining === 0 && st.shot?.outcome !== 'slack');
     const edge = Math.min(st.edgeIndex, route.edges.length - 1);
     setText(this.target, st.phase === 'success' ? T('targetBase') : targetLabel(route, edge));
     this.speed.hidden = !st.speedUnlocked;

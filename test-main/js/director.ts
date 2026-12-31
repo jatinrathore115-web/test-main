@@ -2,26 +2,27 @@
 // token they were started under, routes input (touch, mouse and keyboard share one action path), and holds the
 // clock for anything that blocks input: pause, hidden tabs, resizing, context loss and settling panels.
 //
-// It follows the game script: title -> story (7 shots) -> How to play -> meet the team -> the map and Sagar's clue
-// -> the question -> one FIRE per side -> (a fall, the boat, the hint, Try Again) -> result -> the Pilot's radio
-// -> ... -> the ending -> What you learnt.
+// It follows the game script: title -> the story (S01-S11, one beat per page) -> How to play (paged) -> the Help
+// shots -> three map steps (Next) -> the question -> one FIRE per side -> (a fall, the boat, the hint, Try Again)
+// -> the win with its reasoning -> the radio link (Next) -> ... -> the ending (two beats) -> What you learnt (paged).
 
 import { Audio } from './audio/audio';
-import type { GameController, GameEvent, GameState, Phase } from './game/controller';
+import { legEquation, ropeMasked, type GameController, type GameEvent, type GameState, type Phase } from './game/controller';
 import type { Route } from './game/route';
 import type { Seq } from './game/sequence';
 import { Captions, lineSeconds, type Line } from './ui/captions';
-import { failKey, rescueNowKey } from './game/script';
+import { STORY, failKey, rescueNowKey, type StoryEvent } from './game/script';
 import { Desk, postLabel, targetLabel } from './ui/desk';
 import { h, Scope } from './ui/dom';
 import { Hud } from './ui/hud';
 import { HowTo } from './ui/howto';
+import { Pager, StoryOverlay } from './ui/pager';
 import { isReduced, setReducedMotion } from './ui/motion';
 import { Dialogs, LEARN_KEYS, Recap, SkipButton, TitleScreen } from './ui/screens';
 import { MISSION_SKY, type Stage, type StageEnv, type TideView } from './world/stage';
 
 const ACTIVE: Phase[] = ['intro', 'howto', 'brief', 'plan', 'target', 'flight', 'slide', 'shotFail', 'retry', 'success', 'transition', 'finale'];
-const SKIPPABLE: Phase[] = ['intro', 'transition', 'finale'];
+const SKIPPABLE: Phase[] = ['transition', 'finale'];
 const SPEED_SCALED: Phase[] = ['flight', 'slide'];
 /** Cinematic phases that pause when the window loses focus. */
 const CINEMATIC: Phase[] = ['intro', 'brief', 'transition', 'finale'];
@@ -74,6 +75,14 @@ export class Director {
   private muteSay = false;
   private ctxNote: HTMLElement | null = null;
   private timers: number[] = [];
+  /** Page controls of the current screen (story, map steps, cut-scenes, recap); replaced on every screen change. */
+  private pager: Pager | null = null;
+  private overlay: StoryOverlay | null = null;
+  private beat = 0;
+  /** The map step being shown (0-2), or -1 once the question is up. */
+  private surveyAt = -1;
+  /** A cut-scene waiting for Next at a hold point (its sequence is not fed time meanwhile). */
+  private held: (() => void) | null = null;
   /** For tests: frames rendered and sequences started. */
   readonly stats = { frames: 0, seqs: 0, toasts: 0 };
 
@@ -86,6 +95,7 @@ export class Director {
       say: (line) => this.say(line),
       sfx: (name, opts) => this.audio.play(name, opts),
       loop: (name, on, opts) => this.audio.loop(name, on, opts),
+      story: (ev) => this.storyEvent(ev),
     };
     this.captions = new Captions(o.ui, {
       play: (key) => {
@@ -105,6 +115,7 @@ export class Director {
     this.hud = new Hud(o.ui, { dispatch, pause: () => this.pause(), openChart: () => this.openInspect() });
     this.title = new TitleScreen(o.ui, {
       start: () => this.startPressed(),
+      watch: () => { this.audio.unlock(); this.dispatch({ type: 'WATCH_STORY' }); },
       settings: () => this.openSettings(),
       sound: () => {
         this.audio.unlock();
@@ -138,6 +149,8 @@ export class Director {
 
   dispatch(ev: GameEvent): boolean {
     if (this.inputBlocked && ['KEY', 'ERASE', 'CLEAR', 'LOAD', 'FIRE', 'RETRY', 'NEXT', 'FINISH', 'HOWTO_DONE'].includes(ev.type)) return false;
+    // the map steps come before the question: no answer can be typed or loaded until it is up
+    if (this.surveyAt >= 0 && ['KEY', 'ERASE', 'CLEAR', 'LOAD'].includes(ev.type)) return false;
     return this.ctrl.dispatch(ev);
   }
 
@@ -168,7 +181,7 @@ export class Director {
     this.stats.frames++;
     this.ctrl.tick();
     this.captions.update(dt);
-    if (this.seq && !this.seq.done) {
+    if (this.seq && !this.seq.done && !this.held) {
       const k = this.seqPhase && SPEED_SCALED.includes(this.seqPhase) ? s.speed : 1;
       this.seq.update(dt * k);
     }
@@ -294,6 +307,13 @@ export class Director {
     // A new screen stops the last one's lines (cinematic and gameplay lines carry on through the shot and slide).
     if (['title', 'howto', 'retry', 'recap', 'transition', 'intro', 'brief', 'finale', 'plan'].includes(phase)) this.captions.clear();
     if (phase !== 'howto') { this.howto?.dispose(); this.howto = null; }
+    this.pager?.dispose();
+    this.pager = null;
+    this.held = null;
+    this.surveyAt = -1;
+    delete this.o.app.dataset.beat;
+    if (prev.phase === 'intro' && phase !== 'intro') (this.world ?? this.map).storyEnd();
+    if (!['intro', 'transition', 'finale'].includes(phase)) { this.overlay?.dispose(); this.overlay = null; } else this.overlay?.clear();
     this.stopVoice();
     if (phase !== 'recap') { this.recap?.dispose(); this.recap = null; }
     if (phase !== 'title') this.title.hide();
@@ -317,7 +337,7 @@ export class Director {
         this.map.titleView();
         // without the 3D scene, the home screen shows a still picture of it
         if (!this.world) this.map.backdrop?.('home');
-        this.title.show({ sound: s.settings.sound, notice: this.titleNotice });
+        this.title.show({ sound: s.settings.sound, notice: this.titleNotice, storySeen: s.progress.storySeen });
         this.titleNotice = null;
         break;
       }
@@ -325,17 +345,30 @@ export class Director {
         this.desk.hide();
         this.stage.resetAttempt(s);
         this.audio.setMusic('off');
-        this.run(this.stage.introSeq(), 'intro', (t) => disp({ type: 'INTRO_DONE', token: t }));
+        // the story, one beat per page (S01-S11): Next, Back, Replay, dots, and Skip at the top right
+        this.ensureOverlay();
+        this.pager = new Pager(this.o.ui, {
+          back: () => this.playBeat(this.beat - 1),
+          replay: () => this.playBeat(this.beat),
+          next: () => (this.beat < STORY.length - 1 ? this.playBeat(this.beat + 1) : this.endStory()),
+          blocked: () => this.dialogs.isOpen || this.ctrl.state.paused,
+        }, 'pager--story');
+        this.playBeat(0);
         break;
       }
       case 'howto': {
         // S09/S10 on every new game, Play Again included. It waits for "Let's Rescue!".
         this.desk.hide();
         this.audio.setMusic('calc');
+        // Skip goes to the last page (the star rule and "Let's Rescue!"): the rule is always shown once
+        const showSkip = () => this.skip.show(() => { this.captions.clear(); this.howto?.skipToEnd(); this.skip.hide(); });
         this.howto = new HowTo(this.o.ui, {
           say: (key) => this.say({ speaker: SAGAR, key, quiet: true }, true),
           sfx: (name, opts) => this.audio.play(name, opts),
           done: () => this.dispatch({ type: 'HOWTO_DONE' }),
+          blocked: () => this.dialogs.isOpen || this.ctrl.state.paused,
+          // Skip is not offered on the last page (it already is the end)
+          onPage: (i, n) => { if (i === n - 1) this.skip.hide(); else showSkip(); },
         });
         break;
       }
@@ -355,13 +388,18 @@ export class Director {
         this.hud.hide();
         if (prev.phase === 'retry' || prev.phase === 'title') { this.stage.resetAttempt(s); this.map.resetAttempt(s); }
         this.audio.setMusic('calc');
-        // From the team (desk hidden): the islands become the map (unknown sides show ?), then the question.
-        this.showDesk('plan', s, !this.desk.visible);
-        const t = this.ctrl.teaching[s.missionIndex];
-        // Sagar's clue on the map, once per mission (a retry goes straight to the question).
-        if (prev.phase === 'brief') this.later(isReduced() ? 200 : 1300, () => this.say({ speaker: SAGAR, key: t.clueKey }));
-        // the question is on screen: its voice plays with no caption box repeating it
-        this.later(prev.phase === 'brief' ? (isReduced() ? 260 : 1400) : 400, () => this.say({ speaker: SAGAR, key: 'planQuestion', quiet: true }));
+        if (prev.phase === 'brief') {
+          // three map steps over the same view, each with Sagar's line and Next; then the question (a retry goes
+          // straight to the question and never replays them)
+          this.showDesk('survey', s);
+          this.pager = new Pager(this.desk.surveyNav ?? this.o.ui, {
+            back: () => this.surveyStep(this.surveyAt - 1),
+            replay: () => this.surveyStep(this.surveyAt),
+            next: () => (this.surveyAt < 2 ? this.surveyStep(this.surveyAt + 1) : this.askQuestion()),
+            blocked: () => this.dialogs.isOpen || this.ctrl.state.paused,
+          }, 'pager--survey');
+          this.surveyStep(0);
+        } else this.askQuestion();
         break;
       }
       case 'target': {
@@ -370,8 +408,10 @@ export class Director {
           this.audio.play('spoolWind');
           this.audio.play('pinLock');
           this.announce(T('a11yLoaded', { n: s.loaded, target: targetLabel(r, s.edgeIndex) }));
+          this.desk.clearTally();
         }
         if (prev.phase === 'slide') this.afterLeg(s, prev);
+        if (prev.phase === 'plan' && s.edgeIndex > 0) this.setEquation(''); // Skip to the last side: the earlier sides were checked already
         // Before each side: "Let's rescue [name] now!", "No one is here…", or "Everyone is with me…"
         this.say(this.legLine(s));
         this.audio.setMusic('play');
@@ -402,10 +442,10 @@ export class Director {
         const shot = prev.shot ?? s.shot;
         if (!shot) break;
         const before = shot.before, after = s.remaining;
-        // "Rope left" drops and the full subtraction shows, e.g. 54 − 5 = 49 km
-        this.setEquation(`${before} − ${shot.required} = ${after} ${T('km')}`);
+        // "Rope left" drops and the subtraction shows: 54 − 5 = 49 km before the first unknown side, masked from it on
+        this.setEquation(legEquation(r, shot.edgeIndex, before, after, T('km')));
         if (this.desk.mode === 'map') this.desk.updateMap(r, s, this.equation, true);
-        this.announce(T('a11yLatched', { a: before, b: shot.required, c: after }));
+        this.announce(ropeMasked(r, s) ? T('a11yMasked') : T('a11yLatched', { a: before, b: shot.required, c: after }));
         if (s.revealedEdges.length !== prev.revealedEdges.length) { this.desk.describe(s.revealedEdges); this.audio.play('reveal'); }
         const to = r.posts[r.edges[shot.edgeIndex].to];
         const joiner = to.kind === 'diver' && to.name && !s.collectedIds.includes(to.name) ? to.name : null;
@@ -456,13 +496,23 @@ export class Director {
       case 'transition': {
         this.desk.hide();
         this.stage.resetAttempt(s);
-        this.run(this.stage.transitionSeq(s.missionIndex, s.mode === 'replay'), 'transition', (t) => disp({ type: 'TRANSITION_DONE', token: t }));
+        if (s.mode !== 'replay') { this.ensureOverlay(); this.overlay?.show({ kind: 'safe', n: s.missionIndex * 5 }); }
+        // the radio link, then Next (Skip jumps to its end; it still waits for Next)
+        this.pager = this.cutPager(() => disp({ type: 'TRANSITION_DONE', token: this.ctrl.state.token }));
+        this.run(this.stage.transitionSeq(s.missionIndex, s.mode === 'replay'), 'transition', () => { this.skip.hide(); this.pager?.ready(); });
         break;
       }
       case 'finale': {
         this.desk.hide();
         this.audio.setMusic('finale');
-        this.run(this.stage.finaleSeq(), 'finale', (t) => disp({ type: 'FINALE_DONE', token: t }));
+        // Ending A (everyone home, 15 / 15 safe) waits for Next at its hold point; Ending B then waits for Next
+        this.ensureOverlay();
+        this.overlay?.show({ kind: 'safe', n: 15 });
+        this.pager = this.cutPager(() => {
+          if (this.held) { this.held = null; this.pager?.set(1, 2, { canBack: false, canReplay: false }); this.skip.show(() => this.skipNow()); return; }
+          disp({ type: 'FINALE_DONE', token: this.ctrl.state.token });
+        }, 2);
+        this.run(this.stage.finaleSeq(), 'finale', () => { this.held = null; this.skip.hide(); this.pager?.set(1, 2, { canBack: false, canReplay: false }); this.pager?.ready(); });
         break;
       }
       case 'recap': {
@@ -473,13 +523,25 @@ export class Director {
           home: () => disp({ type: 'HOME' }),
         });
         this.recap = recap;
-        // Sagar reads the three lines, each lit while he says it.
-        let at = 700;
-        LEARN_KEYS.forEach((key, i) => {
-          this.later(at, () => { recap.lightLine(i); this.say({ speaker: SAGAR, key, quiet: true }); });
-          at += (lineSeconds(key) + 0.45) * 1000;
-        });
-        this.later(at, () => recap.lightLine(-1));
+        // one shape and its lesson per page (Sagar reads it), then the stars, Play Again and Home
+        let page = 0;
+        const showPage = (i: number) => {
+          page = Math.max(0, Math.min(3, i));
+          this.clearTimers();
+          this.captions.clear();
+          recap.page(page);
+          this.pager?.set(page, 4, { canBack: page > 0, canReplay: page < 3 });
+          if (page < 3) {
+            const key = LEARN_KEYS[page];
+            this.later(400, () => this.say({ speaker: SAGAR, key, quiet: true }));
+            this.later(400 + lineSeconds(key) * 1000, () => this.pager?.ready());
+          }
+        };
+        this.pager = new Pager(recap.el, {
+          back: () => showPage(page - 1), replay: () => showPage(page), next: () => showPage(page + 1),
+          blocked: () => this.dialogs.isOpen,
+        }, 'pager--recap');
+        showPage(0);
         break;
       }
       default:
@@ -488,12 +550,108 @@ export class Director {
     void ev;
   }
 
+  // ------------------------------------------------------------------ the story, the map steps, cut-scene pages
+  private ensureOverlay(): void {
+    this.overlay ??= new StoryOverlay(this.o.ui, this.ctrl.routes.map((r) => r.name));
+  }
+
+  /** Story overlays and cut-scene holds raised by either view. */
+  storyEvent(ev: StoryEvent): void {
+    if (ev.kind === 'hold') {
+      // the cut-scene stops here until Next
+      this.held = () => undefined;
+      // Next takes Skip's place while the scene waits
+      this.skip.hide();
+      this.pager?.ready();
+      return;
+    }
+    if (this.muteSay) return;
+    this.ensureOverlay();
+    this.overlay?.show(ev);
+  }
+
+  /** One story beat (Back and Replay rebuild it from its start; no game state changes). */
+  private playBeat(i: number): void {
+    if (this.ctrl.state.phase !== 'intro') return;
+    i = Math.max(0, Math.min(STORY.length - 1, i));
+    this.beat = i;
+    const b = STORY[i];
+    this.clearTimers();
+    this.captions.clear();
+    this.overlay?.clear();
+    // "0 / 15 safe" first appears in S09 and stays to the end of the story
+    if (i > 8) this.overlay?.show({ kind: 'safe', n: 0 });
+    this.o.app.dataset.beat = b.id;
+    this.pager?.set(i, STORY.length, { nextLabel: b.final ? T('btnLetsHelp') : undefined, canBack: i > 0 });
+    const stage = this.world ?? this.map;
+    this.run(stage.storyBeat(i), 'intro', () => {
+      // S04 moves on by itself one second after its action and lines; every other beat waits for Next
+      if (b.auto) {
+        const go = () => { if (this.ctrl.state.paused) this.later(300, go); else this.playBeat(i + 1); };
+        this.later(1000, go);
+      } else this.pager?.ready();
+    }, stage, false);
+    this.skip.show(() => this.endStory());
+  }
+
+  /** Skip, or "Let's help!" on S11: How to play (the story is marked seen; no rescue or answer is skipped). */
+  private endStory(): void {
+    if (this.ctrl.state.phase !== 'intro') return;
+    this.cancelSeq();
+    this.captions.clear();
+    this.audio.loop('engine', false);
+    this.audio.loop('wind', false);
+    this.dispatch({ type: 'INTRO_DONE', token: this.ctrl.state.token });
+  }
+
+  /** One map step: 0 where everyone is, 1 the rope all the way round from Base, 2 the shape with its lengths. */
+  private surveyStep(i: number): void {
+    if (this.ctrl.state.phase !== 'plan') return;
+    i = Math.max(0, Math.min(2, i));
+    this.surveyAt = i;
+    this.clearTimers();
+    this.captions.clear();
+    const t = this.ctrl.teaching[this.ctrl.state.missionIndex];
+    const keys = i === 0 ? [t.topKey] : i === 1 ? [t.sidesKey] : t.clueKeys;
+    this.pager?.set(i, 3, { canBack: i > 0 });
+    this.desk.surveyLine(T(keys[0]), i);
+    const tl = this.desk.chart.surveyStep(i);
+    // each line shows above the map while Sagar says it (no caption box repeats it); Next once both are done
+    let at = isReduced() ? 150 : 450;
+    keys.forEach((k, n) => {
+      this.later(at, () => { if (n > 0) this.desk.surveyLine(T(k), i); this.say({ speaker: SAGAR, key: k, quiet: true }); });
+      at += (lineSeconds(k) + 0.35) * 1000;
+    });
+    this.later(Math.max(at, tl.duration() * 1000 + 200), () => this.pager?.ready());
+  }
+
+  /** The question over the same map: "How much rope…?", Type the perimeter, the keypad and Load Rope. */
+  private askQuestion(): void {
+    const s = this.ctrl.state;
+    if (s.phase !== 'plan') return;
+    this.pager?.dispose();
+    this.pager = null;
+    this.surveyAt = -1;
+    this.clearTimers();
+    this.desk.chart.finishSurvey();
+    this.showDesk('plan', s);
+    // the question is on screen: its voice plays with no caption box repeating it
+    this.later(400, () => this.say({ speaker: SAGAR, key: 'planQuestion', quiet: true }));
+  }
+
+  /** Next (and dots) for a cut-scene; Skip jumps to its end, which then waits for Next. */
+  private cutPager(next: () => void, pages = 1): Pager {
+    const p = new Pager(this.o.ui, { back: () => undefined, replay: () => undefined, next, blocked: () => this.dialogs.isOpen || this.ctrl.state.paused }, 'pager--cut');
+    p.set(0, pages, { canBack: false, canReplay: false, dots: pages > 1 });
+    return p;
+  }
+
   /** The line before a side: the next diver's name, an empty island, or the way back to Base. */
   private legLine(s: Readonly<GameState>): Line {
     const r = this.route;
     const post = r.posts[r.edges[s.edgeIndex].to];
     if (post.kind === 'base') return { speaker: SAGAR, key: 'backToBase' };
-    if (post.kind === 'relay' || !post.name) return { speaker: SAGAR, key: 'emptyPost' };
+    if (post.kind === 'relay' || !post.name) return { speaker: SAGAR, key: 'emptyNext' };
     return { speaker: SAGAR, key: rescueNowKey(post.name) };
   }
 
@@ -512,9 +670,8 @@ export class Director {
 
   private syncChartProgress(s: Readonly<GameState>): void {
     const r = this.route;
-    // After the third miss the missing sides are worked out on the map (the player still adds the total).
-    const worked = (s.failure?.level ?? 0) >= 3 && ['plan', 'retry'].includes(s.phase);
-    const revealed = worked ? r.edges.filter((e) => e.hidden).map((e) => e.number) : s.revealedEdges;
+    // the missing sides stay "? km" until the win
+    const revealed = s.revealedEdges;
     const p = {
       revealed, done: s.phase === 'success' ? r.edges.length : s.edgeIndex, safe: s.collectedIds,
       flooded: [], next: s.phase === 'target' ? r.edges[s.edgeIndex].to : null,

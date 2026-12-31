@@ -523,7 +523,7 @@ button { font: inherit; color: inherit; }
 /* ---- the opening story: Skip in reach the whole time, captions clear of it ---- */
 .skip { z-index: 18; }
 /* script S02: Skip stays at the top right through the whole opening story */
-.app[data-phase="intro"] .skip { top: calc(var(--pad) + var(--safe-t)); bottom: auto; }
+.app[data-phase="intro"] .skip, .app[data-phase="howto"] .skip { top: calc(var(--pad) + var(--safe-t)); bottom: auto; }
 .app[data-phase="intro"] .title__tools { visibility: hidden; }
 .app[data-phase="intro"] .captions { max-width: min(560px, calc(100vw - 220px)); }
 
@@ -910,4 +910,181 @@ button { font: inherit; color: inherit; }
   .side { height: clamp(380px, 42vh, 460px); max-height: none; }
   .has-desk .captions { bottom: calc(clamp(380px, 42vh, 460px) + 34px + var(--safe-b)); }
   .has-desk .chart-host { margin-bottom: 104px; }
+}
+
+/* ===================================================================== full game script (19 pages) */
+
+/* Page controls: Back, Replay, progress dots and Next (story, How to play, map steps, cut-scenes, recap) */
+.pager { display: flex; align-items: center; gap: 10px; pointer-events: auto; }
+.pager [hidden] { display: none !important; }
+.pager__dots { display: flex; gap: 6px; align-items: center; margin: 0 4px; }
+.pager__dots i { width: 9px; height: 9px; border-radius: 50%; background: rgba(247, 251, 247, 0.28); }
+.pager__dots i.is-done { background: rgba(255, 191, 71, 0.6); }
+.pager__dots i.is-on { background: var(--amber); width: 22px; border-radius: 6px; }
+.pager .btn { min-height: var(--tap); min-width: 44px; }
+.pager__next { min-width: 120px; }
+.pager .btn:focus-visible { outline: 3px solid var(--mint); outline-offset: 2px; }
+.pager--story, .pager--cut { position: absolute; z-index: 17; right: calc(var(--pad) + var(--safe-r)); bottom: calc(var(--pad) + var(--safe-b)); left: calc(var(--pad) + var(--safe-l)); justify-content: flex-end; pointer-events: none; }
+.pager--story > *, .pager--cut > * { pointer-events: auto; }
+.pager--story .pager__dots { margin-right: auto; padding: 8px 12px; border-radius: 99px; background: rgba(6, 29, 43, 0.72); }
+.pager--howto { justify-content: center; }
+.pager--survey { flex-wrap: wrap; justify-content: flex-end; width: 100%; }
+.pager--survey .pager__dots { margin-right: auto; }
+.pager--recap { justify-content: center; margin-top: 4px; }
+
+/* Cinematic captions: centred, large and high-contrast in a stable band above the page controls */
+.app[data-phase="intro"] .captions, .app[data-phase="transition"] .captions, .app[data-phase="finale"] .captions, .app[data-phase="brief"] .captions {
+  left: 50%; right: auto; transform: translateX(-50%); max-width: min(820px, calc(100vw - 2 * var(--pad))); width: max-content; text-align: center; align-items: center;
+  bottom: calc(var(--pad) + var(--safe-b) + var(--tap) + 18px); }
+.app[data-phase="intro"] .caption, .app[data-phase="transition"] .caption, .app[data-phase="finale"] .caption, .app[data-phase="brief"] .caption {
+  font-size: clamp(18px, 2.6vmin, 28px); padding: 12px 22px; background: rgba(4, 22, 33, 0.92); }
+
+/* The story overlays */
+.story-ov { position: absolute; inset: 0; z-index: 9; pointer-events: none; }
+.story-teams { position: absolute; top: calc(var(--pad) * 1.4 + var(--safe-t)); left: 50%; transform: translateX(-50%); display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 10px 14px;
+  padding: 10px 16px; border-radius: 18px; background: rgba(6, 29, 43, 0.86); width: max-content; max-width: calc(100vw - 2 * var(--pad) - 120px); }
+.story-teams__title { margin: 0; width: 100%; text-align: center; font-weight: 800; font-size: var(--fs-1); color: var(--white); }
+.story-team { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 10px; border-radius: 14px; border: 2px solid transparent; opacity: 0.38; transition: opacity 0.3s, border-color 0.3s, transform 0.3s; }
+.story-team.is-lit { opacity: 1; }
+.story-team.is-now { border-color: var(--team); transform: translateY(-2px); }
+.story-team__name { color: var(--team); font-weight: 800; font-size: var(--fs-0); letter-spacing: 0.04em; }
+.story-team__faces { display: flex; gap: 3px; }
+.story-team__faces .face { border-radius: 50%; overflow: hidden; background: rgba(247, 251, 247, 0.15); box-shadow: 0 0 0 2px var(--team); }
+.story-jump, .story-safe { position: absolute; top: calc(var(--pad) * 1.4 + var(--safe-t)); left: calc(var(--pad) + var(--safe-l)); padding: 8px 16px; border-radius: 99px; font-weight: 800; font-size: var(--fs-2);
+  background: rgba(6, 29, 43, 0.88); color: var(--white); box-shadow: inset 0 0 0 2px var(--amber); }
+.story-safe { box-shadow: inset 0 0 0 2px var(--mint); }
+.story-map { position: absolute; left: 50%; top: calc(var(--pad) * 1.4 + var(--safe-t)); transform: translateX(-50%); width: min(420px, 60vw); }
+.story-map__svg { width: 100%; height: auto; display: block; }
+.story-map__sea { fill: rgba(6, 29, 43, 0.82); stroke: rgba(247, 251, 247, 0.2); }
+.story-map__path { fill: none; stroke-width: 5; stroke-linecap: round; stroke-dasharray: 260; }
+.story-map__isle { fill: #c9b27a; stroke: rgba(4, 22, 33, 0.6); stroke-width: 1; }
+.story-map__group { opacity: 0.35; transition: opacity 0.3s; }
+.story-map__group.is-lit { opacity: 1; }
+.story-map__group.is-dim { opacity: 0.25; }
+.story-map__base { fill: #e8632a; stroke: #fff; stroke-width: 3; }
+.story-map__label { font-family: var(--font-ui); font-weight: 800; font-size: 17px; paint-order: stroke; stroke: rgba(4, 22, 33, 0.9); stroke-width: 4px; transition: opacity 0.3s; }
+.story-map__label--base { fill: #fff; }
+.world-dot { position: absolute; left: 0; top: 0; width: 9px; height: 9px; border-radius: 50%; background: #ffd23f; box-shadow: 0 0 0 2px rgba(4, 22, 33, 0.6), 0 0 10px #ffd23f; pointer-events: none; will-change: transform; }
+@media (max-width: 520px), (max-height: 420px) {
+  .story-teams { gap: 6px 8px; padding: 6px 10px; }
+  .story-team__faces .face { width: 28px !important; height: 28px !important; }
+  .story-map { width: min(320px, 70vw); }
+  .story-jump, .story-safe { font-size: var(--fs-1); padding: 6px 12px; }
+}
+@media (max-height: 420px) and (orientation: landscape) {
+  .story-map { width: min(300px, 46vw); }
+  .story-teams__title { display: none; }
+}
+
+/* Title: "Watch story" once the story has been seen */
+.title__watch { min-height: var(--tap); }
+
+/* How to play, paged */
+.howto__rule--one .howto__cards { grid-template-columns: minmax(0, 560px); justify-content: center; }
+.howto__rule--one .ht-svg { max-height: 44vh; }
+.howto__foot { flex-direction: column; align-items: center; gap: 8px; }
+.ht-edge-hi { stroke: transparent; stroke-width: 9; stroke-linecap: round; }
+.ht-edge-hi.is-on { stroke: var(--amber); }
+.ht-seam.is-point { stroke: #ff9d8a; stroke-width: 4; animation: ht-point 0.8s ease-in-out infinite alternate; }
+@keyframes ht-point { to { stroke-opacity: 0.35; } }
+.reduce-motion .ht-seam.is-point { animation: none; }
+.ht-sum.is-done { color: var(--white); }
+.ht-pad__label { margin: 0; font-weight: 800; font-size: var(--fs-0); color: var(--muted); }
+.ht-stars { padding: 10px 14px; border-radius: 14px; background: rgba(18, 56, 76, 0.92); box-shadow: inset 0 0 0 2px var(--amber); display: grid; gap: 4px; }
+.ht-stars__title { font-size: var(--fs-1); color: var(--amber); }
+.ht-stars__row { margin: 0; display: flex; gap: 10px; align-items: center; font-weight: 700; font-size: var(--fs-1); }
+.ht-stars__icons { color: var(--amber); letter-spacing: 2px; min-width: 4.2em; }
+
+/* The desk: safe count in the top bar, the question's label, retries, the map steps and the win */
+.topbar__safe { font-weight: 800; padding: 6px 12px; margin-right: 6px; white-space: nowrap; box-shadow: inset 0 0 0 2px var(--mint); }
+.entry-label { margin: 0 0 6px; font-weight: 800; font-size: var(--fs-1); color: var(--white); }
+[data-testid="skip-last"] { margin-top: 8px; width: 100%; }
+[data-testid="skip-last"][aria-disabled="true"] { opacity: 0.55; }
+.fail-label { margin: 0 0 6px; display: inline-block; padding: 6px 12px; border-radius: 99px; font-weight: 800; font-size: var(--fs-1); }
+.fail-label--short { background: rgba(255, 117, 94, 0.2); color: #ffb3a6; box-shadow: inset 0 0 0 2px var(--coral); }
+.fail-label--long { background: rgba(255, 191, 71, 0.16); color: #ffd98a; box-shadow: inset 0 0 0 2px var(--amber); }
+.survey .kicker { margin-bottom: 4px; }
+.survey__nav { width: 100%; }
+.win-head { margin: 4px 0 0; font-weight: 800; color: var(--mint); font-size: var(--fs-0); text-transform: uppercase; letter-spacing: 0.06em; }
+.win-line { margin: 2px 0; color: var(--amber); }
+.win-sum { min-height: 2.6em; margin: 6px 0 2px; overflow-wrap: anywhere; }
+.win-stars { display: flex; flex-direction: column; gap: 2px; }
+.stars-why { margin: 0; font-weight: 700; color: var(--white); font-size: var(--fs-1); }
+.win-safe { margin: 4px 0 0; font-weight: 800; color: var(--mint); }
+.hud__safe { font-weight: 800; color: var(--mint); white-space: nowrap; }
+.c-base rect { fill: #e8632a; }
+
+/* What you learnt, one shape per page */
+.recap[data-page="0"] .recap__cards, .recap[data-page="1"] .recap__cards, .recap[data-page="2"] .recap__cards { grid-template-columns: minmax(0, 620px); justify-content: center; }
+.recap[data-page="0"] .recap__learn, .recap[data-page="1"] .recap__learn, .recap[data-page="2"] .recap__learn,
+.recap[data-page="0"] .recap__end, .recap[data-page="1"] .recap__end, .recap[data-page="2"] .recap__end { display: none; }
+.recap .recap__learn { display: none; }
+.recap-card__lesson { margin: 6px 0 0; font-weight: 700; font-size: var(--fs-1); text-align: center; }
+.recap[data-page="3"] .recap-card__lesson { font-size: var(--fs-0); }
+.recap__safe { margin: 0; font-weight: 800; color: var(--mint); }
+/* the last page: the end of the game in the middle, under the three shapes */
+.recap[data-page="3"] .recap__foot { justify-content: center; width: 100%; }
+.recap[data-page="3"] .recap__end { align-items: center; margin-inline: auto; }
+/* phones: the story pictures sit under Skip (not beneath it), and the page controls fit a 360 px screen */
+@media (max-width: 520px) {
+  .story-teams, .story-map { top: calc(var(--pad) + var(--safe-t) + 58px); }
+}
+@media (max-width: 420px) {
+  .pager { gap: 4px; }
+  .pager .btn--ghost { padding-inline: 6px; min-width: 40px; }
+  .pager__next { min-width: 84px; }
+  .pager__dots { gap: 4px; margin: 0 2px; }
+  .pager--story .pager__dots { padding: 6px 8px; }
+  .pager__dots i { width: 6px; height: 6px; }
+  .pager__dots i.is-on { width: 14px; }
+}
+/* the masked sum stays on one line */
+.hud__eq { white-space: nowrap; }
+/* narrow upright phones: the crew row, the rope balance and pause share one line, so the safe count gives way
+   (the faces still show who is home) */
+@media (max-width: 520px) and (orientation: portrait) {
+  .hud__left .hud__safe { display: none; }
+}
+/* small screens: How to play's last page keeps the map, the sum, the star rule and the button (the steps and the
+   keypad were on the pages before), and the last recap page lists the three shapes without their maps (each map
+   had its own page) */
+@media (max-height: 720px), (max-width: 520px) {
+  .howto[data-page="fire"] .ht-list, .howto[data-page="fire"] .ht-pad { display: none; }
+}
+@media (orientation: portrait), (max-height: 520px) {
+  .recap[data-page="3"] .recap-card__map, .recap[data-page="3"] .recap-card__lesson { display: none; }
+  .recap[data-page="3"] .recap__cards { gap: 8px; }
+}
+/* short landscape phones: How to play uses the compact steps and keypad of the short upright phones */
+@media (orientation: landscape) and (max-height: 520px) {
+  .howto { gap: 4px; }
+  .howto__title { font-size: 22px; }
+  .ht-step { padding: 4px 8px; font-size: 12px; }
+  .ht-list { gap: 4px; }
+  .ht-key { height: 24px; }
+  .ht-load, .ht-fire { height: 30px; }
+  .ht-map { max-height: 46vh; }
+  .howto__foot { min-height: 46px; }
+}
+/* Load Rope and, on a retry, Skip to the last side: stacked, side by side on narrow upright phones */
+.load-row { display: flex; flex-direction: column; gap: 8px; }
+.load-row [data-testid="skip-last"] { margin-top: 0; }
+@media (max-width: 520px) and (orientation: portrait) {
+  .load-row { flex-direction: row; }
+  .load-row > * { flex: 1 1 0; min-width: 0; }
+  .load-row [data-testid="skip-last"] { font-size: 14px; line-height: 1.15; padding-inline: 8px; white-space: normal; }
+}
+/* short upright phones on a retry: the extra Skip button needs a tighter keypad (the field already says km) */
+@media (orientation: portrait) and (max-height: 700px) {
+  .side:has(.load-row > :nth-child(2)) .entry-label { display: none; }
+  .side:has(.load-row > :nth-child(2)) .key { min-height: 31px; }
+  .side:has(.load-row > :nth-child(2)) .entry { height: 36px; }
+}
+/* game script p16: the subtraction sits just below "Rope left" (right-aligned with it), keeping the middle clear */
+.hud__eq { left: auto; right: calc(var(--pad) + var(--safe-r)); top: calc(var(--pad) + var(--safe-t) + 64px); bottom: auto; transform: none; }
+@media (max-width: 720px) and (orientation: portrait) {
+  .hud__eq { top: calc(var(--pad) + var(--safe-t) + 58px); bottom: auto; }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  .hud__eq { top: calc(var(--pad) + var(--safe-t) + 62px); bottom: auto; }
 }

@@ -54,6 +54,12 @@ export class Canopy {
   private risers: THREE.Mesh[] = [];
   private readonly tmp = new THREE.Vector3();
 
+  /** Team colour on the coloured cells (Team 1 orange, Team 2 green, Team 3 purple); the light cells stay cream. */
+  setColor(hex: string): void {
+    this.matA.color.set(hex);
+    this.matA.emissive.set(hex).multiplyScalar(0.42);
+  }
+
   constructor() {
     this.group.name = 'Canopy';
     if (!sharedCell) sharedCell = cellGeometry();

@@ -94,6 +94,7 @@ async function boot(): Promise<void> {
       say: (line) => director.say(line),
       sfx: (n, o) => audio.play(n, o),
       loop: (n, on, o) => audio.loop(n, on, o),
+      story: (ev) => director.storyEvent(ev),
     });
     // The 3D survey camera frames the route under the same chart the player plans on.
     w.chart = director.desk.chart;

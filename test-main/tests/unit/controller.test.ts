@@ -1,7 +1,7 @@
 // The controller against the game script (Dec 30 2026) and the implementation brief's test tables.
 import { describe, expect, it } from 'vitest';
 import missions from '../../js/data/missions.json';
-import { GameController, type GameState } from '../../js/game/controller';
+import { GameController, legEquation, ropeMasked, safeTotal, skipAhead, type GameState } from '../../js/game/controller';
 import { GameClock } from '../../js/game/clock';
 import { buildRoute, type MissionData } from '../../js/game/route';
 import { memoryStore, parseSave, SAVE_VERSION } from '../../js/game/save';
@@ -107,18 +107,24 @@ describe('the opening and How to play', () => {
     expect(c.state.entered).toBe('');
   });
 
-  it('START always plays the full opening, even after a finished game (no continue)', () => {
+  it('the first START opens the story; once seen, START goes to How to play and Watch story replays it (script p. 2)', () => {
     const store = memoryStore();
     const a = make(store).c;
-    start(a);
-    a.dispatch({ type: 'HOME' });
-    expect(a.state.phase).toBe('title');
+    a.dispatch({ type: 'BOOTED' });
     a.dispatch({ type: 'START' });
+    expect(a.state.phase).toBe('intro');
+    a.dispatch({ type: 'INTRO_DONE', token: a.state.token });
+    expect(a.state.phase).toBe('howto');
+    a.dispatch({ type: 'HOME' });
+    a.dispatch({ type: 'START' });
+    expect(a.state.phase).toBe('howto');
+    a.dispatch({ type: 'HOME' });
+    a.dispatch({ type: 'WATCH_STORY' });
     expect(a.state.phase).toBe('intro');
     const b = make(store).c;
     b.dispatch({ type: 'BOOTED' });
     b.dispatch({ type: 'START' });
-    expect(b.state.phase).toBe('intro');
+    expect(b.state.phase).toBe('howto');
   });
 
   it('Play Again goes through How to play (it may leave out the long opening) and resets 2x and the run stars', () => {
@@ -247,16 +253,16 @@ describe('wrong answers fail on the right side (brief edge cases)', () => {
       for (let i = 0; i < m; i++) { play(c, [54, 64, 76][i]); next(c); }
       play(c, n);
       const d = c.state.failure!.diagnosis;
-      expect(['hintLong', 'hintDotted']).toContain(d.hintKey);
+      expect(['hintTrace', 'hintDotted']).toContain(d.hintKey);
     }
   });
 });
 
 describe('the script\'s messages for each typed number', () => {
   const table: [number, number, string][] = [
-    [0, 38, 'hintBack'], [0, 49, 'hintPalm49'], [0, 63, 'hintDotted'], [0, 40, 'hintShort8'], [0, 60, 'hintLong'],
-    [1, 48, 'hintBack'], [1, 57, 'hintKite57'], [1, 50, 'hintKite50'], [1, 43, 'hintTwoMissing'], [1, 70, 'hintDotted'], [1, 30, 'hintShort7'], [1, 66, 'hintLong'],
-    [2, 55, 'hintBack'], [2, 71, 'hintTwin71'], [2, 69, 'hintTwin69'], [2, 64, 'hintTwoMissing'], [2, 20, 'hintShort8'], [2, 80, 'hintLong'],
+    [0, 38, 'hintBack'], [0, 49, 'hintPalm49'], [0, 63, 'hintDotted'], [0, 40, 'hintTrace'], [0, 60, 'hintTrace'],
+    [1, 48, 'hintBack'], [1, 57, 'hintKite57'], [1, 50, 'hintKite50'], [1, 43, 'hintTwoMissing'], [1, 70, 'hintDotted'], [1, 30, 'hintTrace'], [1, 66, 'hintTrace'],
+    [2, 55, 'hintBack'], [2, 71, 'hintTwin71'], [2, 69, 'hintTwin69'], [2, 64, 'hintTwoMissing'], [2, 20, 'hintTrace'], [2, 80, 'hintTrace'],
   ];
   for (const [m, n, key] of table) {
     it(`${routes[m].name} ${n} -> ${key}`, () => {
@@ -286,12 +292,12 @@ describe('retry, help ladder and stars', () => {
     expect(c.state.revealedEdges).toEqual([]);
   });
 
-  it('help levels 1, 2, 3 after the first, second and third miss', () => {
+  it('help levels 1, 2, 2 after the first, second and third miss (no worked answers)', () => {
     const { c } = make();
     start(c);
     const levels: number[] = [];
     for (const n of [49, 38, 63]) { play(c, n); levels.push(c.state.failure!.level); retry(c); }
-    expect(levels).toEqual([1, 2, 3]);
+    expect(levels).toEqual([1, 2, 2]);
   });
 
   it('2x appears after the first rescue, stays through a retry, and is never on before', () => {
@@ -420,5 +426,58 @@ describe('saves', () => {
     t = recordBest(t, 'palm', 0).table;
     t = recordBest(t, 'palm', 3).table;
     expect(totalStars(t, ['palm'])).toBe(3);
+  });
+});
+
+describe('full script: masking, safe count and Skip to the last side', () => {
+  it('the balance is hidden from the first unknown side on, with masked subtractions (edges 7, 5, 3)', () => {
+    const km = 'km';
+    expect(legEquation(routes[0], 5, 24, 21, km)).toBe('24 − 3 = 21 km');
+    expect(legEquation(routes[0], 6, 21, 16, km)).toBe('21 km − ? km = ? km');
+    expect(legEquation(routes[0], 7, 16, 0, km)).toBe('? km − 16 km = ? km');
+    expect(legEquation(routes[1], 4, 37, 30, km)).toBe('37 km − ? km = ? km');
+    expect(legEquation(routes[1], 5, 30, 16, km)).toBe('? km − ? km = ? km');
+    expect(legEquation(routes[2], 2, 51, 46, km)).toBe('51 km − ? km = ? km');
+    const { c } = make();
+    start(c);
+    enter(c, 54);
+    // the last visible balance before the mask is 21 km
+    for (let i = 0; i < 6; i++) leg(c);
+    expect(c.state.remaining).toBe(21);
+    expect(ropeMasked(routes[0], c.state)).toBe(false);
+    leg(c);
+    expect(ropeMasked(routes[0], c.state)).toBe(true);
+  });
+
+  it('safe count: 0 -> 5 -> 10 -> 15, never more, a pickup only once', () => {
+    const { c } = make();
+    start(c);
+    expect(safeTotal(c.state)).toBe(0);
+    expect(play(c, 54).phase).toBe('success');
+    expect(safeTotal(c.state)).toBe(5);
+    next(c);
+    expect(play(c, 64).phase).toBe('success');
+    expect(safeTotal(c.state)).toBe(10);
+    next(c);
+    expect(play(c, 76).phase).toBe('success');
+    expect(safeTotal(c.state)).toBe(15);
+  });
+
+  it('Skip to the last side: only on a retry, same rules, stops at an earlier shortage', () => {
+    const { c } = make();
+    start(c);
+    for (const d of '54') c.dispatch({ type: 'KEY', digit: Number(d) });
+    expect(c.dispatch({ type: 'LOAD', skipToLast: true })).toBe(false); // not on the first try
+    c.dispatch({ type: 'CLEAR' });
+    play(c, 49);
+    retry(c);
+    for (const d of '54') c.dispatch({ type: 'KEY', digit: Number(d) });
+    expect(c.dispatch({ type: 'LOAD', skipToLast: true })).toBe(true);
+    expect(c.state.phase).toBe('target');
+    expect(c.state.edgeIndex).toBe(7);
+    expect(c.state.remaining).toBe(16);
+    expect(c.state.collectedIds).toEqual(['Jatin', 'Karan', 'Tarun', 'Aman', 'Rishi']);
+    expect(c.state.misses).toBe(1);
+    expect(skipAhead(routes[0], 10)).toMatchObject({ edgeIndex: 2 });
   });
 });

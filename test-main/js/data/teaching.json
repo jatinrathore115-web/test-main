@@ -1,28 +1,90 @@
 {
   "palm-ridge": {
     "theme": "palm",
-    "clueKey": "cluePalm",
     "relations": [
-      { "edge": 7, "labelKey": "relPalmEnds", "from": "e1", "minus": [] }
+      {
+        "edge": 7,
+        "labelKey": null,
+        "from": "e1",
+        "minus": []
+      }
     ],
-    "diagnosis": { "38": "hintBack", "49": "hintPalm49", "63": "hintDotted" }
+    "diagnosis": {
+      "38": "hintBack",
+      "49": "hintPalm49",
+      "63": "hintDotted"
+    },
+    "clueKeys": [
+      "cluePalm",
+      "cluePalm2"
+    ],
+    "topKey": "mapTopPalm",
+    "sidesKey": "mapSidesPalm"
   },
   "kite-point": {
     "theme": "kite",
-    "clueKey": "clueKite",
     "relations": [
-      { "edge": 5, "labelKey": "relKiteSide", "from": "e7", "minus": ["g0", "e2"] },
-      { "edge": 6, "labelKey": "relKiteTop", "from": "e1", "minus": [] }
+      {
+        "edge": 5,
+        "labelKey": null,
+        "from": "e7",
+        "minus": [
+          "g0",
+          "e2"
+        ]
+      },
+      {
+        "edge": 6,
+        "labelKey": null,
+        "from": "e1",
+        "minus": []
+      }
     ],
-    "diagnosis": { "48": "hintBack", "57": "hintKite57", "50": "hintKite50", "43": "hintTwoMissing", "70": "hintDotted" }
+    "diagnosis": {
+      "43": "hintTwoMissing",
+      "48": "hintBack",
+      "50": "hintKite50",
+      "57": "hintKite57",
+      "70": "hintDotted"
+    },
+    "clueKeys": [
+      "clueKite"
+    ],
+    "topKey": "mapTopKite",
+    "sidesKey": "mapSidesKite"
   },
   "twin-steps": {
     "theme": "twin",
-    "clueKey": "clueTwin",
     "relations": [
-      { "edge": 3, "labelKey": "relTwinHeight", "from": "e1", "minus": ["e5", "e7"] },
-      { "edge": 4, "labelKey": "relTwinWidth", "from": "e8", "minus": ["e2", "e6"] }
+      {
+        "edge": 3,
+        "labelKey": "relDown",
+        "from": "e1",
+        "minus": [
+          "e5",
+          "e7"
+        ]
+      },
+      {
+        "edge": 4,
+        "labelKey": "relAcross",
+        "from": "e8",
+        "minus": [
+          "e2",
+          "e6"
+        ]
+      }
     ],
-    "diagnosis": { "55": "hintBack", "71": "hintTwin71", "69": "hintTwin69", "64": "hintTwoMissing" }
+    "diagnosis": {
+      "55": "hintBack",
+      "64": "hintTwoMissing",
+      "69": "hintTwin69",
+      "71": "hintTwin71"
+    },
+    "clueKeys": [
+      "clueTwin"
+    ],
+    "topKey": "mapTopTwin",
+    "sidesKey": "mapSidesTwin"
   }
 }

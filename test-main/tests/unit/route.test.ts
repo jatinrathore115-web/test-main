@@ -180,17 +180,18 @@ describe('teaching', () => {
     expect(t('twin-steps', 64)).toBe('hintTwoMissing');
   });
   it('any other short answer counts the sides; any other long answer never asks for more rope', () => {
-    expect(diagnose(palm, teachingFor('palm-ridge'), 20)).toMatchObject({ kind: 'short', hintKey: 'hintShort8' });
-    expect(diagnose(kite, teachingFor('kite-point'), 20)).toMatchObject({ kind: 'short', hintKey: 'hintShort7' });
-    expect(diagnose(twin, teachingFor('twin-steps'), 20)).toMatchObject({ kind: 'short', hintKey: 'hintShort8' });
+    // no clear match: the neutral tracing clue (script p. 17)
+    expect(diagnose(palm, teachingFor('palm-ridge'), 20)).toMatchObject({ kind: 'short', hintKey: 'hintTrace' });
+    expect(diagnose(kite, teachingFor('kite-point'), 20)).toMatchObject({ kind: 'short', hintKey: 'hintTrace' });
+    expect(diagnose(twin, teachingFor('twin-steps'), 20)).toMatchObject({ kind: 'short', hintKey: 'hintTrace' });
     for (const r of routes) {
       const d = diagnose(r, teachingFor(r.id), r.perimeter + 7);
       expect(d.kind).toBe('long');
-      expect(d.hintKey).toBe('hintLong');
+      expect(d.hintKey).toBe('hintTrace');
     }
     expect(diagnose(palm, teachingFor('palm-ridge'), 0).kind).toBe('short');
   });
   it('help levels', () => {
-    expect([0, 1, 2, 3, 7].map(helpLevel)).toEqual([0, 1, 2, 3, 3]);
+    expect([0, 1, 2, 3, 7].map(helpLevel)).toEqual([0, 1, 2, 2, 2]);
   });
 });

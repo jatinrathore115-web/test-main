@@ -38,9 +38,9 @@ async function press(page: Page, id: string) {
 }
 
 /**
- * Play as a player would until `stop` says so. The story is skipped, How to play is watched to its button, each
- * question uses the next answer from `answers`, every side is fired once the view has settled, and the boat scene
- * after a fall is tapped away.
+ * Play as a player would until `stop` says so. The story is skipped, How to play is skipped to its last page and its
+ * button, the three map steps are paged with Next, each question uses the next answer from `answers`, every side is
+ * fired once the view has settled, the boat scene after a fall is tapped away, and cut-scene pages are paged with Next.
  */
 async function play(page: Page, answers: string[], stop: (s: Snap) => boolean, timeout = 200_000): Promise<Snap> {
   const end = Date.now() + timeout;
@@ -49,9 +49,10 @@ async function play(page: Page, answers: string[], stop: (s: Snap) => boolean, t
     if (stop(s)) return s;
     switch (s.phase) {
       case 'title': await press(page, 'start'); break;
-      case 'intro': case 'transition': case 'finale': await press(page, 'skip'); break;
-      case 'howto': await press(page, 'lets-rescue'); break;
+      case 'intro': case 'transition': case 'finale': await press(page, 'skip'); await press(page, 'pager-next'); break;
+      case 'howto': await press(page, 'skip'); await press(page, 'lets-rescue'); break;
       case 'plan':
+        if (await tid(page, 'survey-card').count()) { await press(page, 'pager-next'); break; }
         if (!s.entered && answers.length && !s.holds.includes('settle')) {
           await page.waitForTimeout(300);
           for (const ch of answers[0]) await page.keyboard.press(ch);
@@ -86,9 +87,10 @@ test.describe('missions through the UI', () => {
     }, 380_000);
     expect(wins.map((w) => w.collected.length)).toEqual([5, 5, 5]);
     expect(wins.map((w) => w.misses)).toEqual([0, 0, 0]);
-    await expect(tid(page, 'total-stars')).toContainText('Stars: 9 out of 9');
-    await expect(tid(page, 'recap-learn')).toContainText('Perimeter is the total length all the way around the outside of a shape.');
-    for (const n of ['54 km', '64 km', '76 km']) await expect(tid(page, 'recap')).toContainText(`Perimeter = ${n}`);
+    await expect(page.getByTestId('total-stars')).toContainText('Stars: 9 out of 9');
+    for (const n of ['54 km', '64 km', '76 km']) await expect(page.locator('[data-testid="recap"]')).toContainText(`Perimeter = ${n}`);
+    await expect(page.getByTestId('recap-safe')).toContainText('15 / 15 safe');
+    await expect(page.getByTestId('play-again')).toBeAttached();
     expect(outside, 'no request leaves this machine').toEqual([]);
     expect(errors).toEqual([]);
   });
@@ -105,9 +107,34 @@ test.describe('missions through the UI', () => {
     }, 660_000);
     expect(fails.map((f) => f.mission)).toEqual([0, 0, 1, 1, 2, 2]);
     expect(fails.map((f) => f.misses)).toEqual([1, 2, 1, 2, 1, 2]);
-    expect(fails.map((f) => f.hint)).toEqual(['hintPalm49', 'hintDotted', 'hintKite57', 'hintDotted', 'hintTwoMissing', 'hintLong']);
-    await expect(tid(page, 'total-stars')).toContainText('Stars: 3 out of 9');
+    expect(fails.map((f) => f.hint)).toEqual(['hintPalm49', 'hintDotted', 'hintKite57', 'hintDotted', 'hintTwoMissing', 'hintTrace']);
+    await expect(page.getByTestId('total-stars')).toContainText('Stars: 3 out of 9');
     expect(errors).toEqual([]);
+  });
+
+  test('stars follow the attempt: first, second and third try give 3 + 2 + 1 = 6 of 9', async ({ page }) => {
+    test.setTimeout(600_000);
+    await boot(page);
+    await play(page, ['54', '70', '64', '64', '77', '76'], (s) => s.phase === 'recap', 560_000);
+    await expect(page.getByTestId('total-stars')).toContainText('Stars: 6 out of 9');
+  });
+
+  test('Skip to the last side: offered only after a miss, it starts on the last side with everyone picked up', async ({ page }) => {
+    test.setTimeout(300_000);
+    await boot(page);
+    await play(page, [], (s) => s.phase === 'plan' && !s.holds.includes('settle'));
+    await page.waitForTimeout(300);
+    await expect(tid(page, 'skip-last')).toHaveCount(0);
+    await play(page, ['49'], (x) => x.phase === 'plan' && x.misses === 1 && !x.holds.includes('settle'));
+    await expect(tid(page, 'skip-last')).toBeVisible();
+    for (const ch of '54') await page.keyboard.press(ch);
+    await tid(page, 'skip-last').click();
+    await waitPhase(page, 'target|slide|flight');
+    const s = await state(page);
+    expect(s.edgeIndex).toBe(7);
+    expect(s.collected.length).toBe(5);
+    expect(s.remaining).toBe(16);
+    await play(page, [], (x) => x.phase === 'success', 120_000);
   });
 
   test('too short on the first side: no rope left, the boat, then the message on the map and an empty box', async ({ page }) => {
@@ -116,23 +143,26 @@ test.describe('missions through the UI', () => {
     expect(s.failure).toBe('short');
     expect(s.collected).toEqual([]);
     await play(page, [], (x) => x.phase === 'retry');
-    await expect(tid(page, 'retry-card')).toContainText('A side is missing. Start at Base and count all 8 sides.');
+    await expect(tid(page, 'fail-label')).toHaveText('Rope too short');
+    await expect(tid(page, 'retry-card')).toContainText('Start at Base. Trace every outside side until you get back to Base.');
     await expect(tid(page, 'retry-card')).not.toContainText(/wrong|units|short by/i);
     await tid(page, 'try-again').click();
     await waitPhase(page, 'plan');
     expect((await state(page)).entered).toBe('');
   });
 
-  test('help ladder: the message stays above the question after the second miss; the missing sides after the third', async ({ page }) => {
+  test('help ladder: the message stays above the question after the second miss; the answer is never shown', async ({ page }) => {
     test.setTimeout(300_000);
     await boot(page);
     await play(page, ['49', '38'], (x) => x.phase === 'plan' && x.misses === 2 && !x.holds.includes('settle'));
     await expect(tid(page, 'pinned-hint')).toBeVisible();
     await play(page, ['63'], (x) => x.phase === 'plan' && x.misses === 3 && !x.holds.includes('settle'));
-    await expect(tid(page, 'workings')).toBeVisible();
+    await expect(tid(page, 'pinned-hint')).toBeVisible();
+    await expect(page.locator('[data-testid="workings"]')).toHaveCount(0);
+    await expect(tid(page, 'chart')).not.toContainText('54 km');
   });
 
-  test('a blank box cannot load; 0 can; leading zeros collapse', async ({ page }) => {
+  test('a blank box and 0 cannot load; leading zeros collapse; a real length loads', async ({ page }) => {
     await boot(page);
     await play(page, [], (s) => s.phase === 'plan' && !s.holds.includes('settle'));
     await page.waitForTimeout(400);
@@ -144,36 +174,61 @@ test.describe('missions through the UI', () => {
     await expect(tid(page, 'entry')).not.toContainText('07');
     await expect(tid(page, 'entry')).toContainText('km');
     expect((await state(page)).misses).toBe(0);
+    // a rope of 0 km cannot load either; a real length can
     await page.keyboard.press('Delete');
     await page.keyboard.press('0');
+    await expect(tid(page, 'load')).toHaveAttribute('aria-disabled', 'true');
+    await tid(page, 'load').click({ force: true });
+    expect((await state(page)).phase).toBe('plan');
+    await page.keyboard.press('Delete');
+    for (const ch of '54') await page.keyboard.press(ch);
     await tid(page, 'load').click();
     await waitPhase(page, 'target');
   });
 });
 
 test.describe('opening, How to play and controls', () => {
-  test('one START button; the story, then How to play, then the team; START plays the full opening again', async ({ page }) => {
-    test.setTimeout(240_000);
+  test('one START button; the story pages with Next and Back, How to play pages, the map steps; Watch story later', async ({ page }) => {
+    test.setTimeout(300_000);
     const { errors } = await boot(page);
-    await expect(page.locator('.title-screen__actions button')).toHaveCount(1);
+    await expect(page.locator('.title-screen__actions button:visible')).toHaveCount(1);
     await expect(tid(page, 'start')).toHaveText(/^\s*START\s*$/);
-    await expect(page.locator('.title__tagline')).toHaveText('Load the right rope. Bring everyone home.');
     await tid(page, 'start').click();
     await waitPhase(page, 'intro');
     await expect(tid(page, 'skip')).toBeVisible();
+    // S01 -> S02 with Next, Back to S01, then Skip
+    await expect(tid(page, 'pager-next')).toBeVisible({ timeout: 30_000 });
+    await expect(tid(page, 'pager-back')).toHaveCount(0);
+    await tid(page, 'pager-next').click();
+    await expect(tid(page, 'pager-back')).toBeVisible();
+    await tid(page, 'pager-back').click();
     await tid(page, 'skip').click();
     await waitPhase(page, 'howto');
-    for (const k of ['short', 'long', 'exact']) await expect(page.locator(`[data-testid="rule-${k}"]`)).toBeAttached();
-    await expect(tid(page, 'lets-rescue')).toBeVisible({ timeout: 90_000 });
+    // page 1 of 8, Next walks on; Skip goes to the star rule and the button, and then hides
+    await expect(tid(page, 'pager-next')).toBeVisible({ timeout: 30_000 });
+    await tid(page, 'pager-next').click();
+    await tid(page, 'skip').click();
+    await expect(tid(page, 'star-rule')).toBeVisible();
+    await expect(tid(page, 'lets-rescue')).toBeVisible();
+    await expect(tid(page, 'skip')).toHaveCount(0);
     await expect(tid(page, 'how-sum')).toHaveText('5 + 2 + 3 + 2 + 2 + 4 = 18 km');
-    await expect(tid(page, 'how-tip')).toHaveText('Skip the dotted line. It is inside the shape.');
     await tid(page, 'lets-rescue').click();
     await waitPhase(page, 'brief');
     await waitPhase(page, 'plan', 60_000);
+    // three map steps, then the question
+    for (let k = 0; k < 3; k++) {
+      await expect(tid(page, 'survey-card')).toBeVisible();
+      await expect(tid(page, 'pager-next')).toBeVisible({ timeout: 30_000 });
+      await tid(page, 'pager-next').click();
+    }
+    await expect(tid(page, 'load')).toBeVisible({ timeout: 15_000 });
+    await expect(tid(page, 'desk-safe')).toContainText('0 / 15 safe');
     await page.reload();
     await page.waitForFunction(() => (document.getElementById('boot') as HTMLElement | null)?.hidden === true, null, { timeout: 90_000 });
+    // the story was seen: START goes to How to play, Watch story plays it again
+    await expect(tid(page, 'watch-story')).toBeVisible();
     await tid(page, 'start').click();
-    await waitPhase(page, 'intro');
+    await waitPhase(page, 'howto');
     expect(errors).toEqual([]);
   });
 

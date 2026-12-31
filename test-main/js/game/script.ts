@@ -2,57 +2,82 @@
 // map view play the same lines, so the story is the same with or without WebGL. Every line is a text key in
 // locales/locales.json and, when recorded, a clip assets/VO/en/<key>.m4a (tools/vo/build_vo.mjs).
 //
-// Source: "Last Light Rescue: complete game script" (Dec 30, 2026), pages 2-8.
+// Source: "Last Light Rescue: full game script" (19 pages) and its implementation notes.
 
-import type { Cue, Shot } from './beats';
+import type { Cue } from './beats';
+import type { Seq } from './sequence';
 
 /** Team 1, the divers in the opening story (they are Mission 1's team). */
 export const TEAM1 = ['Jatin', 'Karan', 'Tarun', 'Aman', 'Rishi'];
 
-/** Story time where each of the five quick flare shots starts (shot 5: "Help!" from each diver, with a name tag). */
-export const FLARE_AT = [11.4, 11.68, 11.96, 12.24, 12.52];
+/** The three teams' canopy and label colours (script p. 2): Team 1 orange, Team 2 green, Team 3 purple. */
+export const TEAM_COLORS = ['#e8632a', '#2fae62', '#8b5cf6'];
 
-/**
- * The opening story: seven shots, one line each (shot 5 is five quick "Help!"s).
- *   1 the plane over the sea, the lighthouse island below   (Pilot)
- *   2 five skydivers jump, canopies open                     (Jatin)
- *   3 clouds darken, a gust pushes the canopies apart        (Karan)
- *   4 top view: each lands on a different island             (Pilot)
- *   5 each waves a flare, with a name tag                    (each: "Help!")
- *   6 Sagar sees the flares from the lighthouse              (Sagar)
- *   7 Sagar picks up the rope launcher                       (Sagar)
- */
-export const INTRO_CUES: Cue[] = [
-  { at: 0.3, key: 'story1', speaker: 'spkPilot' },
-  { at: 5.0, key: 'story2', speaker: null, who: 'Jatin' },
-  { at: 8.0, key: 'story3', speaker: null, who: 'Karan' },
-  { at: 9.7, key: 'story4', speaker: 'spkPilot' },
-  ...TEAM1.map((name, k) => ({ at: FLARE_AT[k] + 0.02, key: `help${name}`, speaker: null, who: name })),
-  { at: 12.85, key: 'story6', speaker: 'spkSagar' },
-  { at: 14.05, key: 'story7', speaker: 'spkSagar' },
+/** Overlay events a story beat raises (drawn by the director over either view, so both views tell it the same). */
+export type StoryEvent =
+  | { kind: 'teams'; lit: number }          // S02: three groups of five faces, lit one group at a time
+  | { kind: 'jump'; n: number }             // S04: the jump count 5 -> 10 -> 15 (separate from the safe count)
+  | { kind: 'safe'; n: number }             // S09: "0 / 15 safe" appears for the first time
+  | { kind: 'paths'; step: number }         // S07: three coloured paths bend away from Base, then the place names
+  | { kind: 'groups'; lit: number }         // S11: Base and the three groups from above, Team 1 lit
+  | { kind: 'hold' }                        // a cut-scene waits here for Next (the ending's two beats)
+  | { kind: 'clear' };
+
+export interface StoryBeat {
+  id: string;
+  /** The lines in order; `at` is the earliest screen second the line may start (it also waits for the line before). */
+  cues: Cue[];
+  /** S04 moves on by itself, one second after its action and lines. */
+  auto?: boolean;
+  /** The last beat: its button reads "Let's help!". */
+  final?: boolean;
+  /** Overlay events, each a delay after one of the beat's lines starts. */
+  events?: { line: number; delay: number; ev: StoryEvent }[];
+}
+
+const N = 'spkNarrator';
+/** S04: seconds from a "Team n, jump!" call to that team's first exit, and between exits. */
+export const JUMP_EXIT = 0.35;
+export const JUMP_GAP = 0.24;
+/** The opening story, scenes S01-S11 (script pp. 3-5). Every beat waits for Next except S04. */
+export const STORY: StoryBeat[] = [
+  { id: 'S01', cues: [{ at: 1.6, key: 'nar1a', speaker: N }, { at: 0, key: 'nar1b', speaker: N }, { at: 0, key: 'nar1c', speaker: N }, { at: 0, key: 'nar1d', speaker: N }] },
+  { id: 'S02', cues: [{ at: 1.0, key: 'nar2a', speaker: N }, { at: 0, key: 'nar2b', speaker: N }],
+    events: [{ line: 0, delay: 0, ev: { kind: 'teams', lit: 0 } }, { line: 1, delay: 0.1, ev: { kind: 'teams', lit: 1 } }, { line: 1, delay: 0.8, ev: { kind: 'teams', lit: 2 } }, { line: 1, delay: 1.5, ev: { kind: 'teams', lit: 3 } }] },
+  { id: 'S03', cues: [{ at: 1.4, key: 'nar3', speaker: N }] },
+  { id: 'S04', auto: true, cues: [{ at: 0.6, key: 'pilotJump1', speaker: 'spkPilot' }, { at: 2.7, key: 'pilotJump2', speaker: 'spkPilot' }, { at: 4.8, key: 'pilotJump3', speaker: 'spkPilot' }, { at: 7.6, key: 'story2', speaker: null, who: 'Jatin' }],
+    events: [{ line: 0, delay: 0, ev: { kind: 'jump', n: 0 } }, { line: 0, delay: JUMP_EXIT + 4 * JUMP_GAP, ev: { kind: 'jump', n: 5 } }, { line: 1, delay: JUMP_EXIT + 4 * JUMP_GAP, ev: { kind: 'jump', n: 10 } }, { line: 2, delay: JUMP_EXIT + 4 * JUMP_GAP, ev: { kind: 'jump', n: 15 } }] },
+  { id: 'S05', cues: [{ at: 1.0, key: 'nar5a', speaker: N }, { at: 0, key: 'nar5b', speaker: N }] },
+  { id: 'S06', cues: [{ at: 0.8, key: 'nar6', speaker: N }, { at: 0, key: 'story3', speaker: null, who: 'Karan' }] },
+  { id: 'S07', cues: [{ at: 1.2, key: 'nar7', speaker: N }],
+    events: [{ line: 0, delay: 0, ev: { kind: 'paths', step: 1 } }, { line: 0, delay: 0.8, ev: { kind: 'paths', step: 2 } }, { line: 0, delay: 1.6, ev: { kind: 'paths', step: 3 } }, { line: 0, delay: 2.6, ev: { kind: 'paths', step: 4 } }] },
+  { id: 'S08', cues: [{ at: 0.8, key: 'nar8', speaker: N }] },
+  { id: 'S09', cues: [{ at: 0.8, key: 'nar9a', speaker: N }, { at: 0, key: 'nar9b', speaker: N }],
+    events: [{ line: 1, delay: 0.2, ev: { kind: 'safe', n: 0 } }] },
+  { id: 'S10', cues: [{ at: 1.0, key: 'nar10', speaker: N }, { at: 0, key: 'story7', speaker: 'spkSagar' }] },
+  { id: 'S11', final: true, cues: [{ at: 1.2, key: 'nar11a', speaker: N }, { at: 0, key: 'nar11b', speaker: N }, { at: 0, key: 'nar11c', speaker: N }],
+    events: [{ line: 0, delay: 0, ev: { kind: 'groups', lit: 0 } }, { line: 1, delay: 0, ev: { kind: 'groups', lit: 1 } }] },
 ];
 
-/** The 3D film's shots on the story clock. A shot with min 0 is passed over inside a cut. */
-export const INTRO_SHOTS: Shot[] = [
-  { to: 3.2, min: 3.0 },   // 1 flyover (blending in from the home screen); the pilot's line
-  { to: 3.4, min: 0 },     //   (the cabin line-up: passed over)
-  { to: 4.9, min: 1.3 },   // 2 door open, the first diver goes
-  { to: 6.6, min: 1.8 },   //   the others exit; Jatin's line
-  { to: 7.9, min: 1.0 },   //   chase on the lead diver, canopies open
-  { to: 9.6, min: 3.0 },   // 3 clouds darken, the gust pushes the canopies apart; Karan's line
-  { to: 11.4, min: 2.6 },  // 4 top view: each lands on a different island; the pilot's line
-  { to: 11.68, min: 1.0 }, // 5 five quick flare shots, "Help!" with a name tag
-  { to: 11.96, min: 1.0 },
-  { to: 12.24, min: 1.0 },
-  { to: 12.52, min: 1.0 },
-  { to: 12.8, min: 1.0 },
-  { to: 14.0, min: 2.6 },  // 6 Sagar at the lighthouse sees the flares
-  { to: 15.5, min: 3.4 },  // 7 Sagar picks up the rope launcher
-  { to: 17.0, min: 1.6 },  //   rise to the top view (How to play follows)
-];
-export const INTRO_TAIL = 0.2;
-/** Story times of the cuts (a quick dip to black between shots). */
-export const INTRO_CUTS = [3.2, 4.9, 7.9, 9.6, 11.4, 11.68, 11.96, 12.24, 12.52, 12.8, 14.0];
+/** Screen time of each line in a beat (one at a time, never overlapping) and when the last one has finished. */
+export function beatLines(beat: StoryBeat, seconds: (key: string) => number, gap = 0.35): { lines: { t: number; cue: Cue }[]; end: number } {
+  let free = 0;
+  const lines = beat.cues.map((cue) => {
+    const t = Math.max(cue.at, free);
+    free = t + seconds(cue.key) + gap;
+    return { t, cue };
+  });
+  return { lines, end: free };
+}
+
+/** Schedule a beat's lines and overlay events on q; returns the line times and the end of the last line. */
+export function scheduleBeat(q: Seq, beat: StoryBeat, seconds: (key: string) => number, say: (cue: Cue) => void, story?: (ev: StoryEvent) => void): { lines: { t: number; cue: Cue }[]; end: number } {
+  const plan = beatLines(beat, seconds);
+  for (const l of plan.lines) q.at(l.t, () => say(l.cue));
+  for (const e of beat.events ?? []) q.at(plan.lines[e.line].t + e.delay, () => story?.(e.ev));
+  q.at(plan.end, () => undefined);
+  return plan;
+}
 
 /** S11 meet the team: each diver waves a flare and calls "Help!" (their name tag shows), then the map rises. */
 export function meetCues(divers: string[], at: (k: number) => number): Cue[] {
@@ -62,9 +87,17 @@ export function meetCues(divers: string[], at: (k: number) => number): Cue[] {
 /** The clue Sagar gives on the map (one per mission, from teaching.json). */
 export const CLUE_SPEAKER = 'spkSagar';
 
-/** Between missions the Pilot speaks on the radio. A replay from the recap has no radio line. */
+/**
+ * Between missions (script pp. 10, 13): the Pilot on the radio, then Sagar's reply. A replay from the recap has no
+ * radio lines.
+ */
 export function transitionCues(index: number, replay = false): Cue[] {
-  return replay ? [] : [{ at: 0.05, key: index === 2 ? 'radio2' : 'radio1', speaker: 'spkPilot' }];
+  if (replay) return [];
+  const two = index === 2;
+  return [
+    { at: 0.05, key: two ? 'radio2' : 'radio1', speaker: 'spkPilot' },
+    { at: 2.05, key: two ? 'radioSagar2' : 'radioSagar1', speaker: 'spkSagar' },
+  ];
 }
 
 /** The ending: all 15 cheer around Sagar, Sagar, then the Pilot as the sun sets. */

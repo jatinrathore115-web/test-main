@@ -7,7 +7,7 @@ import { flightSeconds, type ShotPlan } from '../game/rope';
 import { METRES_PER_UNIT, type Route } from '../game/route';
 import { Seq } from '../game/sequence';
 import { Timeline, type Cue, type Shot } from '../game/beats';
-import { FINALE_CUES, FLARE_AT, INTRO_CUES, meetCues, rescuedKey, transitionCues } from '../game/script';
+import { FINALE_CUES, STORY, meetCues, rescuedKey, scheduleBeat, transitionCues } from '../game/script';
 import { lineSeconds } from './captions';
 import type { Teaching } from '../game/teaching';
 import type { Stage, StageEnv, Still, TideView } from '../world/stage';
@@ -19,8 +19,8 @@ import { fadeIn } from './motion';
 
 const STILLS: Still[] = ['home', 'shot1', 'shot2', 'shot3', 'shot4', 'shot5', 'shot6', 'shot7', 'boat', 'finale'];
 const stillSrc = (name: Still) => `assets/images/story/${name}.jpg`;
-/** Story clock times where each shot's picture comes in (the same seven shots as the 3D film). */
-const STORY_STILLS: [number, Still][] = [[0, 'shot1'], [3.2, 'shot2'], [7.9, 'shot3'], [9.6, 'shot4'], [11.4, 'shot5'], [12.8, 'shot6'], [14.0, 'shot7']];
+/** The still picture behind each story beat (rendered from the 3D game). */
+const STORY_STILLS: Record<string, Still> = { S01: 'shot6', S02: 'shot1', S03: 'shot1', S04: 'shot2', S05: 'shot2', S06: 'shot3', S07: 'shot4', S08: 'shot4', S09: 'shot5', S10: 'shot7', S11: 'shot4' };
 
 export class MapStage implements Stage {
   readonly kind = 'map' as const;
@@ -95,19 +95,20 @@ export class MapStage implements Stage {
     return { q, tl };
   }
 
-  introSeq(): Seq {
-    // the seven story shots on the same story clock as the 3D film, each with its own picture
-    const shots: Shot[] = [{ to: 3.2, min: 3 }, { to: 7.9, min: 3.2 }, { to: 9.6, min: 3 }, { to: 11.4, min: 2.6 },
-      ...FLARE_AT.map((_t, k) => ({ to: FLARE_AT[k + 1] ?? 12.8, min: 1.0 })), { to: 14.0, min: 2.6 }, { to: 15.5, min: 3.4 }, { to: 17, min: 1 }];
-    const { q, tl } = this.spoken('map-intro', shots, INTRO_CUES);
-    tl.at(q, 3.4, () => this.env.sfx('doorOpen'));
-    tl.at(q, 7.9, () => this.env.sfx('fabricSnap'));
-    tl.at(q, 8.0, () => this.env.sfx('whoosh'));
-    tl.at(q, 11.05, () => this.env.sfx('sandScuff'));
-    tl.at(q, 12.8, () => this.env.sfx('beacon'));
-    tl.at(q, 14.45, () => this.env.sfx('latchClick'));
-    for (const [at, name] of STORY_STILLS) tl.at(q, at, () => this.backdrop(name));
+  /** One story beat over its still picture (the same lines and overlays as the 3D beat). */
+  storyBeat(i: number): Seq {
+    const beat = STORY[Math.max(0, Math.min(STORY.length - 1, i))];
+    const q = new Seq(`map-story-${beat.id}`);
+    const plan = scheduleBeat(q, beat, lineSeconds,
+      (c) => { if (c.speaker === 'spkPilot') this.env.sfx('radioChirp'); this.env.say({ speaker: c.speaker, key: c.key, who: c.who }); },
+      (ev) => this.env.story?.(ev));
+    q.at(0, () => this.backdrop(STORY_STILLS[beat.id] ?? 'shot4'));
+    q.at(plan.end + 0.4, () => undefined);
     return q;
+  }
+
+  storyEnd(): void {
+    this.backdrop(null);
   }
 
   /** Meet the team on the map: each diver's island lights in turn as they call "Help!", then the clue follows. */
@@ -132,6 +133,7 @@ export class MapStage implements Stage {
     const { q, tl } = this.spoken('map-finale', [{ to: 4, min: 4 }], FINALE_CUES);
     tl.at(q, 0, () => this.backdrop('finale'));
     tl.at(q, 0.3, () => this.env.sfx('cheer'));
+    tl.at(q, 2.2, () => this.env.story?.({ kind: 'hold' }));
     q.onEnd(() => this.backdrop(null));
     tl.at(q, 0.2, () => this.env.sfx('beacon', { rate: 1 }));
     tl.at(q, 0.7, () => this.env.sfx('beacon', { rate: 1.26 }));

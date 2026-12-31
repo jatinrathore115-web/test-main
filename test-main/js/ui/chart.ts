@@ -130,14 +130,16 @@ export class Chart {
     const compact = !!this.opts.compact;
     // Short charts (phones held sideways) keep only the room an outside label needs, so short sides stay readable.
     const short = !compact && H < 320;
-    const mx = compact ? W * 0.12 : short ? Math.max(W * 0.08, 34) : Math.max(W * 0.12, 46);
+    const fs = compact ? 0 : Math.round(Math.max(12, Math.min(24, Math.min(W, H) / 22)));
+    // a name or a "? km" chip beside a corner needs about 4.2 label heights of room (narrow phone charts)
+    const mx = compact ? W * 0.12 : short ? Math.max(W * 0.08, 34, fs * 4.2) : Math.max(W * 0.12, 46, fs * 4.2);
     const my = compact ? H * 0.12 : short ? Math.max(H * 0.08, 34) : Math.max(H * 0.12, 38);
     const scale = Math.max(0.1, Math.min((W - 2 * mx) / bw, (H - 2 * my) / bh));
     this.map = {
       scale, minX: r.bounds.minX, maxY: r.bounds.maxY, width: W, height: H,
       ox: (W - bw * scale) / 2, oy: (H - bh * scale) / 2,
     };
-    this.fs = compact ? 0 : Math.round(Math.max(12, Math.min(24, Math.min(W, H) / 22)));
+    this.fs = fs;
     this.svg.style.setProperty('--label-fs', `${this.fs}px`);
     this.render();
     this.onLayout?.(this.map);
@@ -302,6 +304,65 @@ export class Chart {
     tl.add(() => undefined, end + 0.7);
     this.tweens.push(tl);
     return tl;
+  }
+
+  private surveyTl: gsap.core.Timeline | null = null;
+
+  /**
+   * The three map steps (script pp. 7-15), each from a clean start so Back and Replay work:
+   *   0 Base and each name over the islands (nothing else);
+   *   1 the yellow rope drawn from Base along every outside side, empty corners included, back to Base;
+   *   2 the translucent fill, the lengths, the unknown "? km" chips and any dotted inside join.
+   * The view never changes: the question then appears over this same picture.
+   */
+  surveyStep(step: number): gsap.core.Timeline {
+    const r = this.route as Route;
+    const G = this.g;
+    const R = isReduced();
+    this.surveyTl?.kill();
+    this.clearReveal();
+    const tl = gsap.timeline();
+    this.surveyTl = tl;
+    if (!r) return tl;
+    const d = (sec: number) => (R ? 0.001 : sec);
+    if (step === 0) {
+      gsap.set([G.fill, G.route, G.labels, G.guides, G.markers], { opacity: 0 });
+      tl.to(G.markers, { opacity: 1, duration: d(0.6), ease: 'power2.out' });
+      tl.add(() => undefined, d(1.0));
+    } else if (step === 1) {
+      gsap.set([G.fill, G.route, G.labels, G.guides], { opacity: 0 });
+      gsap.set(G.markers, { opacity: 1 });
+      const group = s('g', { class: 'g-trace' });
+      this.g.marks.appendChild(group);
+      this.revealGroup = group;
+      const per = Math.min(0.55, 4.2 / r.edges.length);
+      r.edges.forEach((e, i) => {
+        const [ax, ay] = this.project(e.a), [bx, by] = this.project(e.b);
+        const line = s('line', { class: 'c-trace', x1: ax, y1: ay, x2: bx, y2: by });
+        line.style.opacity = R ? '1' : '0';
+        group.appendChild(line);
+        if (!R) tl.add(() => { line.style.opacity = '1'; drawPath(line, { duration: per * 0.95, ease: 'none' }); }, 0.1 + i * per);
+      });
+      const end = R ? 0.01 : 0.1 + r.edges.length * per + 0.1;
+      tl.to(G.route, { opacity: 1, duration: d(0.4) }, end);
+      tl.to(group, { opacity: 0, duration: d(0.4) }, end + d(0.2));
+      tl.add(() => undefined, end + d(0.7));
+    } else {
+      gsap.set([G.route, G.markers], { opacity: 1 });
+      gsap.set([G.fill, G.labels, G.guides], { opacity: 0 });
+      tl.to(G.fill, { opacity: 1, duration: d(0.5), ease: 'power2.out' });
+      tl.to(G.labels, { opacity: 1, duration: d(0.45) }, d(0.45));
+      tl.to(G.guides, { opacity: 1, duration: d(0.4) }, d(0.9));
+      tl.add(() => undefined, d(1.4));
+    }
+    return tl;
+  }
+
+  /** Leave the map steps: everything shows normally. */
+  finishSurvey(): void {
+    this.surveyTl?.kill();
+    this.surveyTl = null;
+    this.clearReveal();
   }
 
   private clearReveal(): void {

@@ -380,6 +380,14 @@ export class SpritePerson {
   }
 
   /** settle 0..1 tips a landed, deflating canopy over behind the diver onto the ground. */
+  private canopyHex = '#e8632a';
+
+  /** The canopy's team colour (applied now, or when the canopy is first opened). */
+  setCanopyColor(hex: string): void {
+    this.canopyHex = hex;
+    this.canopy?.setColor(hex);
+  }
+
   setCanopy(inflation: number | null, flare = 0, settle = 0): void {
     if (inflation === null) {
       if (this.canopy) this.canopy.group.visible = false;
@@ -387,6 +395,7 @@ export class SpritePerson {
     }
     if (!this.canopy) {
       this.canopy = new Canopy();
+      this.canopy.setColor(this.canopyHex);
       this.root.add(this.canopy.group);
     }
     this.canopy.group.visible = true;

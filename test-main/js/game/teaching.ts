@@ -8,15 +8,20 @@ import teachingData from '../data/teaching.json';
 
 export interface Relation {
   edge: number;
-  labelKey: string;
+  /** "Down" / "Across" for Twin Steps; null names the side by its two ends ("Empty island to Ash"). */
+  labelKey: string | null;
   from: string;
   minus: string[];
 }
 
 export interface Teaching {
   theme: 'palm' | 'kite' | 'twin';
-  /** Sagar's one clue on the map, said once the whole shape is legible. */
-  clueKey: string;
+  /** Map step 1 (top view): "Look from above. Where is …?" */
+  topKey: string;
+  /** Map step 2 (the rope draws the sides from Base). */
+  sidesKey: string;
+  /** Map step 3 (the shape): Sagar's clue, one sentence per caption. */
+  clueKeys: string[];
   relations: Relation[];
   /** Exact typed numbers with their own message (the script's table). */
   diagnosis: Record<string, string>;
@@ -68,6 +73,24 @@ export function relationWorking(route: Route, r: Relation, value: number, edgeNa
   return relationText(route, r, edgeName).replace('?', String(value));
 }
 
+/**
+ * The win screen's reasoning for one missing side, in words a child can follow (script pp. 9, 12, 15):
+ * "Aman to Rishi = Base to Jatin = 5 km", "Empty island to Ash = 16 − 6 − 3 = 7 km", "Down: 17 − 8 − 4 = 5 km".
+ */
+export function winLine(route: Route, r: Relation, post: (vertex: number) => string, label: (key: string) => string, join: (a: string, b: string) => string, km: string): string {
+  const e = route.edges[r.edge - 1];
+  const value = relationValue(route, r);
+  const name = (x: Route['edges'][number]) => join(post(x.from), post(x.to));
+  if (r.minus.length === 0) return `${name(e)} = ${name(route.edges[Number(r.from.slice(1)) - 1])} = ${value} ${km}`;
+  const head = r.labelKey ? `${label(r.labelKey)}:` : `${name(e)} =`;
+  return `${head} ${[r.from, ...r.minus].map((t) => termLength(route, t)).join(' − ')} = ${value} ${km}`;
+}
+
+/** The edges a relation compares (the missing side and the sides it is worked out from). */
+export function relationEdges(r: Relation): number[] {
+  return [r.edge, ...[r.from, ...r.minus].filter((t) => t.startsWith('e')).map((t) => Number(t.slice(1)))];
+}
+
 /** "17 + 8 + ? + ? + 8 + 6 + 4 + 21" with hidden edges blank unless revealed. */
 export function sumText(route: Route, revealed: readonly number[] = [], blanks = true): string {
   return route.edges.map((e) => (e.hidden && blanks && !revealed.includes(e.number) ? '?' : String(e.length))).join(' + ');
@@ -87,15 +110,15 @@ export function diagnose(route: Route, teaching: Teaching, entry: number): Diagn
   const sides = route.edges.length;
   const specific = teaching.diagnosis[String(entry)];
   if (specific) return { kind: 'specific', hintKey: specific, sides };
-  if (entry < route.perimeter) return { kind: 'short', hintKey: sides === 7 ? 'hintShort7' : 'hintShort8', sides };
-  return { kind: 'long', hintKey: 'hintLong', sides };
+  // No clear match: a neutral tracing clue instead of asserting a specific mistake (it never says how far off).
+  return { kind: entry < route.perimeter ? 'short' : 'long', hintKey: 'hintTrace', sides };
 }
 
 /**
- * Help after each failed try (the script): 1 = the message on the map; 2 = the same message also stays above the
- * question; 3 = the missing sides are worked out on the map (the child still adds the total).
+ * Help after each failed try: 1 = the hint on the island picture; 2 = the same hint also stays above the question.
+ * The missing lengths are never worked out for the child before the win (the script: keep "? km" hidden).
  */
-export function helpLevel(misses: number): 0 | 1 | 2 | 3 {
+export function helpLevel(misses: number): 0 | 1 | 2 {
   if (misses <= 0) return 0;
-  return misses >= 3 ? 3 : (misses as 1 | 2);
+  return misses >= 2 ? 2 : 1;
 }
